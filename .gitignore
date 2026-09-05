@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.pyc
+
+# Virtualenv
+venv/
+
+# Generated output
+previews/
+
+# Third-party docs (copyrighted, not part of the repo)
+docs/
