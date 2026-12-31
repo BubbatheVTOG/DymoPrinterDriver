@@ -1,0 +1,185 @@
+namespace dymo
+
+fn bytes(values: [u8]) -> Vec<u8> {
+    values.to_vec()
+}
+
+test "status command frames lock value after ESC A" {
+    assert std.bytes.eq(status_command(0), [0x1B, 'A', 0])
+    assert std.bytes.eq(status_command(1), [0x1B, 'A', 1])
+    assert std.bytes.eq(status_command(2), [0x1B, 'A', 2])
+}
+
+test "version and sku commands match the LW5 opcodes" {
+    assert std.bytes.eq(version_command(), [0x1B, 'V'])
+    assert std.bytes.eq(sku_command(), [0x1B, 'U'])
+}
+
+test "status reply decodes every field at its documented offset" {
+    let buf = std.bytes.Bytes.zeroed(32)
+    buf.set(0, 1)
+    buf.put_u32_le(1, 0x1122_3344)
+    buf.put_u16_le(5, 0x0102)
+    buf.set(8, 3)
+    buf.set(9, 100)
+    buf.set(10, 2)
+    buf.copy_from_str(11, "30252", 0, 5)
+    buf.put_u32_le(23, 0x0000_00AB)
+    buf.put_u16_le(27, 250)
+    buf.set(29, 3)
+    buf.set(30, 24)
+    buf.set(31, 0xEE)
+    let resp = buf.view_of()
+    let s = parse_status(resp)?
+    assert s.print_status == 1
+    assert s.job_id == 0x1122_3344
+    assert s.label_index == 0x0102
+    assert s.head_state == 3
+    assert s.density == 100
+    assert s.bay_status == 2
+    assert s.sku == "30252"
+    assert s.error_id == 0xAB
+    assert s.label_count == 250
+    assert s.eps_present
+    assert s.head_voltage == 24
+    assert status_text(1) == "printing"
+    assert status_text(5) == "lock NOT granted (other host)"
+    assert status_text(99) == "?"
+}
+
+test "status sku strips NUL padding and surrounding whitespace" {
+    let buf = std.bytes.Bytes.zeroed(32)
+    buf.copy_from_str(11, " 12X ", 0, 5)
+    buf.set(16, 0)
+    buf.set(17, 'Z')
+    let s = parse_status(buf.view_of())?
+    assert s.sku == "12X"
+}
+
+test "short status or version replies fail Malformed" {
+    let status_ok = try { parse_status([0, 1, 2])?; false } catch {
+        Error.Malformed { part, got, want } => part == "status" && got == 3 && want == 32,
+        _ => ?,
+    }
+    assert status_ok
+    let version_ok = try { parse_version([0, 1])?; false } catch {
+        Error.Malformed { part, got, want } => part == "version" && got == 2 && want == 34,
+        _ => ?,
+    }
+    assert version_ok
+    let sku_ok = try { parse_sku([0, 1])?; false } catch {
+        Error.Malformed { part, got, want } => part == "sku" && got == 2 && want == 63,
+        _ => ?,
+    }
+    assert sku_ok
+}
+
+test "version reply splits 16-byte HW and FW strings and big-endian PID" {
+    let buf = std.bytes.Bytes.zeroed(34)
+    buf.copy_from_str(0, "HW-REV-1", 0, 8)
+    buf.copy_from_str(16, "FW-1.2.3", 0, 8)
+    buf.set(32, 0x00)
+    buf.set(33, 0x28)
+    let v = parse_version(buf.view_of())?
+    assert v.hw == "HW-REV-1"
+    assert v.fw == "FW-1.2.3"
+    assert v.pid == 0x0028
+}
+
+test "sku reply decodes the NFC media layout" {
+    let buf = std.bytes.Bytes.zeroed(63)
+    buf.put_u16_le(0, 0xCAB6)
+    buf.set(2, 2)
+    buf.put_u16_le(3, 0x0102)
+    buf.set(5, 0x77)
+    buf.copy_from_str(8, "30252", 0, 5)
+    buf.set(20, 11)
+    buf.set(21, 22)
+    buf.set(22, 33)
+    buf.set(23, 44)
+    buf.set(24, 55)
+    buf.set(25, 66)
+    buf.set(26, 77)
+    buf.put_u16_le(28, 127)
+    buf.put_u16_le(40, 890)
+    buf.put_u16_le(42, 280)
+    buf.put_u16_le(50, 512)
+    let resp = buf.view_of()
+    assert sku_magic_ok(resp)
+    let s = parse_sku(resp)?
+    assert s.magic == 0xCAB6
+    assert s.version == 2
+    assert s.length == 0x0102
+    assert s.crc == 0x77
+    assert s.sku == "30252"
+    assert s.brand == 11 && s.region_code == 22 && s.material == 33
+    assert s.label_type == 44 && s.color == 55 && s.content_color == 66
+    assert s.marker_type == 77
+    assert s.marker_pitch_mm > 12.69 && s.marker_pitch_mm < 12.71
+    assert s.label_len_mm > 88.99 && s.label_len_mm < 89.01
+    assert s.label_width_mm > 27.99 && s.label_width_mm < 28.01
+    assert s.total_count == 512
+    assert !sku_magic_ok([1, 2])
+}
+
+test "job head encodes exact LW5 framing and embeds raster data" {
+    let data = bytes([0xAA, 0x55])
+    let head = encode_job_head(data, 1, 0x0102_0304, 100, 1, 16)?
+    let want = bytes([
+        0x1B, 's', 0x04, 0x03, 0x02, 0x01,
+        0x1B, 'i',
+        0x1B, 'C', 100,
+        0x1B, 'n', 0x01, 0x00,
+        0x1B, 'D', 1, 2,
+        0x01, 0x00, 0x00, 0x00,
+        16, 0, 0, 0,
+        0xAA, 0x55,
+        0x1B, 'G',
+    ])
+    assert std.bytes.eq(head, want)
+}
+
+test "job footer includes tear feed only when requested" {
+    assert std.bytes.eq(encode_job_footer(true), [0x1B, 'E', 0x1B, 'Q'])
+    assert std.bytes.eq(encode_job_footer(false), [0x1B, 'Q'])
+}
+
+test "job head rejects raster data that does not match its dimensions" {
+    let bad = try { encode_job_head(bytes([1, 2, 3]), 1, 1, 100, 0, 16)?; false } catch {
+        Error.Malformed { part, got, want } => part == "print data" && got == 3 && want == 2,
+        _ => ?,
+    }
+    assert bad
+    let bad_dots = try { encode_job_head(bytes([]), 0, 1, 100, 0, 12)?; false } catch {
+        Error.Malformed { part, .. } => part == "head dots",
+        _ => ?,
+    }
+    assert bad_dots
+}
+
+test "raster encoder packs dark pixels MSB-first" {
+    let pixels: Vec<u8> = [0, 255, 128, 127, 10, 250, 5, 200]
+    let packed = encode_raster(pixels, 8)?
+    assert std.bytes.eq(packed, [0x9A])
+    let two_rows: Vec<u8> = [255, 255, 255, 255, 255, 255, 255, 255,
+                             0, 0, 0, 0, 0, 0, 0, 0]
+    let packed2 = encode_raster(two_rows, 8)?
+    assert std.bytes.eq(packed2, [0x00, 0xFF])
+    let bad = try { encode_raster([0, 0, 0], 8)?; false } catch {
+        Error.Malformed { part, .. } => part == "raster rows",
+        _ => ?,
+    }
+    assert bad
+}
+
+test "product ids map to the right print head geometry" {
+    assert is_supported_pid(PID_LW550)
+    assert is_supported_pid(PID_LW550_TURBO)
+    assert is_supported_pid(PID_LW5XL)
+    assert !is_supported_pid(0x0001)
+    assert head_dots_for_pid(PID_LW550) == 672
+    assert head_dots_for_pid(PID_LW550_TURBO) == 672
+    assert head_dots_for_pid(PID_LW5XL) == 1248
+    assert BYTES_PER_LINE_LW550 == 84
+    assert BYTES_PER_LINE_LW5XL == 156
+}

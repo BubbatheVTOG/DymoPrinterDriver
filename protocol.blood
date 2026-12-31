@@ -1,0 +1,301 @@
+/// DYMO LabelWriter 550 / 550 Turbo / 5XL LW5 raster protocol codec.
+///
+/// Pure byte-level encoding and decoding. No I/O and no services.
+namespace dymo
+
+pub const VID: u16 = 0x0922
+pub const PID_LW550: u16 = 0x0028
+pub const PID_LW550_TURBO: u16 = 0x0029
+pub const PID_LW5XL: u16 = 0x002A
+
+pub const PIXELS_PER_MM: f64 = 300.0 / 25.4
+
+/// LW5 opcodes are sent as ESC followed by one opcode byte.
+pub const ESC: u8 = 0x1B
+pub const CMD_JOB_START: u8 = 's'
+pub const CMD_MAX_LENGTH: u8 = 'L'
+pub const CMD_TEXT_MODE: u8 = 'h'
+pub const CMD_GRAPHICS_MODE: u8 = 'i'
+pub const CMD_SPEED: u8 = 'T'
+pub const CMD_DENSITY: u8 = 'C'
+pub const CMD_LABEL_INDEX: u8 = 'n'
+pub const CMD_LABEL_DATA: u8 = 'D'
+pub const CMD_FEED_PRINTHEAD: u8 = 'G'
+pub const CMD_FEED_TEAR: u8 = 'E'
+pub const CMD_JOB_END: u8 = 'Q'
+pub const CMD_STATUS: u8 = 'A'
+pub const CMD_RESET_DENSITY: u8 = 'e'
+pub const CMD_SKU: u8 = 'U'
+pub const CMD_VERSION: u8 = 'V'
+pub const CMD_RESTART: u8 = '@'
+pub const CMD_FACTORY: u8 = '$'
+
+pub const STATUS_LEN: u64 = 32
+pub const SKU_LEN: u64 = 63
+pub const VERSION_LEN: u64 = 34
+
+pub const DOTS_LW550: u32 = 672
+pub const DOTS_LW5XL: u32 = 1248
+pub const BYTES_PER_LINE_LW550: u64 = DOTS_LW550.to_u64() / 8
+pub const BYTES_PER_LINE_LW5XL: u64 = DOTS_LW5XL.to_u64() / 8
+
+pub const DEFAULT_JOB_ID: u32 = 0x776C
+pub const DEFAULT_DENSITY: u8 = 100
+
+@derive(Copy, Eq, Show)
+pub enum UsbError {
+    Timeout
+    Stall
+    Disconnected
+    Io
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    Malformed { part: str, got: u64, want: u64 }
+    Timeout { want: u64, got: u64 }
+    Locked
+    LockFailed
+    Rejected { print_status: u8 }
+    Stuck { print_status: u8 }
+    Transport { reason: UsbError }
+    DeviceNotFound
+    DeviceOpen { stage: str }
+}
+
+pub fn head_dots_for_pid(pid: u16) -> u32 {
+    if pid == PID_LW5XL { DOTS_LW5XL } else { DOTS_LW550 }
+}
+
+/// `true` when `pid` is one of the LabelWriter 5-series product IDs this driver speaks to.
+pub fn is_supported_pid(pid: u16) -> bool {
+    pid == PID_LW550 || pid == PID_LW550_TURBO || pid == PID_LW5XL
+}
+
+pub fn status_text(status: u8) -> str {
+    match status {
+        0 => "idle (lock held by us)",
+        1 => "printing",
+        2 => "error",
+        3 => "cancel",
+        4 => "just woke from standby",
+        5 => "lock NOT granted (other host)",
+        _ => "?",
+    }
+}
+
+@derive(Eq, Show)
+pub struct Status {
+    pub print_status: u8
+    pub job_id: u32
+    pub label_index: u16
+    pub head_state: u8
+    pub density: u8
+    pub bay_status: u8
+    pub sku: str
+    pub error_id: u32
+    pub label_count: u16
+    pub eps_present: bool
+    pub head_voltage: u8
+}
+
+@derive(Show)
+pub struct Version {
+    pub hw: str
+    pub fw: str
+    pub pid: u16
+}
+
+@derive(Show)
+pub struct Sku {
+    pub magic: u16
+    pub version: u8
+    pub length: u16
+    pub crc: u8
+    pub sku: str
+    pub brand: u8
+    pub region_code: u8
+    pub material: u8
+    pub label_type: u8
+    pub color: u8
+    pub content_color: u8
+    pub marker_type: u8
+    pub marker_pitch_mm: f64
+    pub label_len_mm: f64
+    pub label_width_mm: f64
+    pub total_count: u16
+}
+
+/// ASCII text field ending at the first NUL, with surrounding whitespace trimmed.
+/// Non-ASCII bytes become U+FFFD, matching the reference decoder.
+priv fn ascii_field(bytes: [u8]) -> str {
+    let end = bytes.len
+    for i in 0..bytes.len {
+        if bytes[i] == 0 {
+            end = i
+            break
+        }
+    }
+    let text = std.text.from_utf8_lossy(bytes[0..end])
+    let trimmed = text.trim()
+    if trimmed.len == text.len { text } else { trimmed.clone() }
+}
+
+pub fn status_command(lock: u8) -> Vec<u8> {
+    let out: Vec<u8> = [ESC, CMD_STATUS, lock]
+    out
+}
+
+pub fn version_command() -> Vec<u8> {
+    let out: Vec<u8> = [ESC, CMD_VERSION]
+    out
+}
+
+pub fn sku_command() -> Vec<u8> {
+    let out: Vec<u8> = [ESC, CMD_SKU]
+    out
+}
+
+pub fn parse_status(resp: [u8]) -> Status fails { Error } {
+    if resp.len < STATUS_LEN {
+        fail Error.Malformed { part: "status", got: resp.len, want: STATUS_LEN }
+    }
+    Status {
+        print_status: resp[0],
+        job_id: std.bytes.load_u32_le(resp, 1),
+        label_index: std.bytes.load_u16_le(resp, 5),
+        head_state: resp[8],
+        density: resp[9],
+        bay_status: resp[10],
+        sku: ascii_field(resp[11..23]),
+        error_id: std.bytes.load_u32_le(resp, 23),
+        label_count: std.bytes.load_u16_le(resp, 27),
+        eps_present: (resp[29] & 1) != 0,
+        head_voltage: resp[30],
+    }
+}
+
+pub fn parse_version(resp: [u8]) -> Version fails { Error } {
+    if resp.len < VERSION_LEN {
+        fail Error.Malformed { part: "version", got: resp.len, want: VERSION_LEN }
+    }
+    Version {
+        hw: ascii_field(resp[0..16]),
+        fw: ascii_field(resp[16..32]),
+        pid: (resp[32].to_u16() << 8) | resp[33].to_u16(),
+    }
+}
+
+pub fn sku_magic_ok(resp: [u8]) -> bool {
+    resp.len >= 2 && std.bytes.load_u16_le(resp, 0) == 0xCAB6
+}
+
+pub fn parse_sku(resp: [u8]) -> Sku fails { Error } {
+    if resp.len != SKU_LEN {
+        fail Error.Malformed { part: "sku", got: resp.len, want: SKU_LEN }
+    }
+    Sku {
+        magic: std.bytes.load_u16_le(resp, 0),
+        version: resp[2],
+        length: std.bytes.load_u16_le(resp, 3),
+        crc: resp[5],
+        sku: ascii_field(resp[8..20]),
+        brand: resp[20],
+        region_code: resp[21],
+        material: resp[22],
+        label_type: resp[23],
+        color: resp[24],
+        content_color: resp[25],
+        marker_type: resp[26],
+        marker_pitch_mm: std.bytes.load_u16_le(resp, 28).to_f64() / 10.0,
+        label_len_mm: std.bytes.load_u16_le(resp, 40).to_f64() / 10.0,
+        label_width_mm: std.bytes.load_u16_le(resp, 42).to_f64() / 10.0,
+        total_count: std.bytes.load_u16_le(resp, 50),
+    }
+}
+
+/// Encodes the bytes sent before the inter-label status handshake:
+/// job id, graphics mode, density, label index, raster data block, feed to print head.
+pub fn encode_job_head(
+    print_data: [u8],
+    width_lines: u32,
+    job_id: u32,
+    density: u8,
+    label_index: u16,
+    head_dots: u32,
+) -> Vec<u8> fails { Error } {
+    let bytes_per_line = head_dots.to_u64() / 8
+    if bytes_per_line == 0 || head_dots % 8 != 0 {
+        fail Error.Malformed { part: "head dots", got: head_dots.to_u64(), want: 8 }
+    }
+    let want_bytes = width_lines.to_u64() * bytes_per_line
+    if print_data.len != want_bytes {
+        fail Error.Malformed { part: "print data", got: print_data.len, want: want_bytes }
+    }
+    let out = std.bytes.Bytes.with_capacity(20 + print_data.len)
+    out.push_byte(ESC)
+    out.push_byte(CMD_JOB_START)
+    out.push_u32_le(job_id)
+    out.push_byte(ESC)
+    out.push_byte(CMD_GRAPHICS_MODE)
+    out.push_byte(ESC)
+    out.push_byte(CMD_DENSITY)
+    out.push_byte(density)
+    out.push_byte(ESC)
+    out.push_byte(CMD_LABEL_INDEX)
+    out.push_u16_le(label_index)
+    out.push_byte(ESC)
+    out.push_byte(CMD_LABEL_DATA)
+    out.push_byte(1)
+    out.push_byte(2)
+    out.push_u32_le(width_lines)
+    out.push_u32_le(head_dots)
+    out.push_bytes(print_data)
+    out.push_byte(ESC)
+    out.push_byte(CMD_FEED_PRINTHEAD)
+    out.into_vec()
+}
+
+/// Footer bytes sent after the printer accepts the job: optional tear feed, then job end.
+pub fn encode_job_footer(feed_tear: bool) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(4)
+    if feed_tear {
+        out.push_byte(ESC)
+        out.push_byte(CMD_FEED_TEAR)
+    }
+    out.push_byte(ESC)
+    out.push_byte(CMD_JOB_END)
+    out.into_vec()
+}
+
+/// Wraps print data into the dense MSB-first raster layout the printer expects.
+/// Returns one bit per head dot, with dark (`value < 128`) pixels set.
+pub fn encode_raster(bits: [u8], head_dots: u32) -> Vec<u8> fails { Error } {
+    if head_dots % 8 != 0 || head_dots == 0 {
+        fail Error.Malformed { part: "head dots", got: head_dots.to_u64(), want: 8 }
+    }
+    if bits.len % head_dots.to_u64() != 0 {
+        fail Error.Malformed {
+            part: "raster rows",
+            got: bits.len % head_dots.to_u64(),
+            want: 0,
+        }
+    }
+    let bytes_per_line = (head_dots / 8).to_u64()
+    let lines = bits.len / head_dots.to_u64()
+    let out = std.bytes.Bytes.with_capacity(lines * bytes_per_line)
+    for y in 0..lines {
+        let row = bits[y * head_dots.to_u64()..(y + 1) * head_dots.to_u64()]
+        for bx in 0..bytes_per_line {
+            let byte: u8 = 0
+            for bit in 0..8 {
+                let x = bx * 8 + bit
+                if row[x] < 128 {
+                    byte = byte | (0x80 >> bit).to_u8()
+                }
+            }
+            out.push_byte(byte)
+        }
+    }
+    out.into_vec()
+}

@@ -1,0 +1,111 @@
+/// USB transport boundary for the LabelWriter driver.
+///
+/// The protocol layer only sees this service, so tests replace it with a scripted
+/// in-memory transport that records every write and replays read outcomes.
+namespace dymo
+
+pub service Usb {
+    fn product() -> str
+    fn head_dots() -> u32
+    fn write(data: [u8]) fails { UsbError }
+    fn read(max: u64, timeout_ms: u64) -> Vec<u8> fails { UsbError }
+    fn clear_halt()
+}
+
+/// One scripted result for a bulk-IN read.
+pub enum MockRead {
+    Bytes { data: Vec<u8> }
+    Timeout
+    Stall
+    Disconnected
+    Io
+}
+
+pub struct MockState {
+    pub product: str
+    pub head_dots: u32
+    pub reads: Vec<MockRead>
+    pub writes: Vec<Vec<u8>>
+    pub clear_halts: u64
+    pub write_error: Option<UsbError>
+}
+
+pub fn MockState.new(head_dots: u32 = DOTS_LW550) -> MockState {
+    MockState {
+        product: "DYMO LabelWriter 550 (mock)",
+        head_dots,
+        reads: [],
+        writes: [],
+        clear_halts: 0,
+        write_error: .None,
+    }
+}
+
+pub fn MockState.queue_bytes(mut state: MockState, data: [u8]) {
+    state.reads.push(MockRead.Bytes { data: data.to_vec() })
+}
+
+pub fn MockState.queue(mut state: MockState, move item: MockRead) {
+    state.reads.push(move item)
+}
+
+pub fn MockState.write_count(state: MockState) -> u64 {
+    state.writes.len()
+}
+
+pub fn MockState.write_at(state: MockState, i: u64) -> Vec<u8> {
+    state.writes.get_cloned(i) ?? Vec.new<u8>()
+}
+
+pub fn MockState.clear_halt_count(state: MockState) -> u64 {
+    state.clear_halts
+}
+
+pub fn MockState.wire_bytes(state: MockState) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for chunk in state.writes {
+        for b in chunk {
+            out.push(b)
+        }
+    }
+    out
+}
+
+/// Scripted transport used by wire tests. It never touches a real device.
+pub layer Usb.Mock(move state: std.sync.Shared<std.sync.Mutex<MockState>>): Usb {
+    fn product() -> str {
+        state.with_mutex { s => s.product.clone() }
+    }
+
+    fn head_dots() -> u32 {
+        state.with_mutex { s => s.head_dots }
+    }
+
+    fn write(data: [u8]) fails { UsbError } {
+        let err = state.with_mutex { mut s => {
+            let queued = s.write_error
+            if queued is .None { s.writes.push(data.to_vec()) }
+            queued
+        } }
+        if err is .Some(e) { fail e }
+    }
+
+    fn read(max: u64, _timeout_ms: u64) -> Vec<u8> fails { UsbError } {
+        let item = state.with_mutex { mut s => {
+            s.reads.remove(0) ?? MockRead.Timeout
+        } }
+        match item {
+            .Bytes { data } => {
+                if max == 0 || data.len() <= max { data } else { data[0..max].to_vec() }
+            }
+            .Timeout => fail UsbError.Timeout,
+            .Stall => fail UsbError.Stall,
+            .Disconnected => fail UsbError.Disconnected,
+            .Io => fail UsbError.Io,
+        }
+    }
+
+    fn clear_halt() {
+        state.with_mutex { mut s => s.clear_halts += 1 }
+    }
+}

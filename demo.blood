@@ -1,0 +1,201 @@
+/// Small demo program that drives the LabelWriter 5-series driver.
+///
+///   blood run -- status
+///   blood run -- print "HELLO"
+namespace dymo
+
+priv fn glyph(c: u8) -> [u8; 7] {
+    match c {
+        'A' | 'a' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' | 'b' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' | 'c' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' | 'd' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+        'E' | 'e' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' | 'f' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' | 'g' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' | 'h' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' | 'i' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' | 'j' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        'K' | 'k' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' | 'l' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' | 'm' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' | 'n' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' | 'o' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' | 'p' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' | 'q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' | 'r' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' | 's' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' | 't' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' | 'u' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' | 'v' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' | 'w' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' | 'x' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' | 'y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' | 'z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+        '3' => [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        _ => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+    }
+}
+
+/// Draws demo text centered on a canvas of `head_dots` by `feed_dots`,
+/// inside the printable `media_w` media width. Returns one byte per pixel,
+/// 255 white and 0 black.
+pub fn render_demo_text(
+    text: str,
+    head_dots: u64,
+    feed_dots: u64,
+    media_w: u64,
+) -> Vec<u8> {
+    let chars = std.bytes.of_str(text)
+    let count = if chars.len() == 0 { 1 } else { chars.len() }
+    let max_w = if media_w > 2 { media_w - 2 } else { 1 }
+    let max_h = if feed_dots > 2 { feed_dots - 2 } else { 1 }
+    let scale = std.num.min(std.num.min(max_w / (count * 6), max_h / 7), 16)
+    let scale = if scale == 0 { 1 } else { scale }
+    let text_w = count * 6 * scale - scale
+    let text_h = 7 * scale
+    let ox = if media_w > text_w { (media_w - text_w) / 2 } else { 0 }
+    let oy = if feed_dots > text_h { (feed_dots - text_h) / 2 } else { 0 }
+    let white: u8 = 255
+    let black: u8 = 0
+    let pixels: Vec<u8> = Vec.filled(head_dots * feed_dots, white)
+    for i in 0..chars.len() {
+        let rows = glyph(chars[i])
+        let cell_x = ox + i * 6 * scale
+        for row in 0..7 {
+            let bits = rows[row]
+            for col in 0..5 {
+                let mask = (0x10 >> col).to_u8()
+                if (bits & mask) != 0 {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let px = cell_x + col * scale + dx
+                            let py = oy + row * scale + dy
+                            if px < head_dots && py < feed_dots {
+                                pixels[py * head_dots + px] = black
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pixels
+}
+
+fn print_status(want_sku: bool) -> () needs { Libusb, std.sys.Stdio, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let dev = open_device(-1, -1)?
+    let product = dev.product.clone()
+    let head_dots = dev.head_dots
+    let out = ""
+    out.push("Device: $product ($head_dots-dot head)\n\n")
+    provide { Usb.Live(dev.transport_state()) } {
+        let st = get_status(0, STATUS_TIMEOUT_MS)?
+        out.push("-- print engine status --\n")
+        out.push("print_status         ${st.print_status}\n")
+        out.push("job_id               ${st.job_id}\n")
+        out.push("label_index          ${st.label_index}\n")
+        out.push("head_state           ${st.head_state}\n")
+        out.push("density              ${st.density}\n")
+        out.push("bay_status           ${st.bay_status}\n")
+        out.push("sku                  ${st.sku}\n")
+        out.push("error_id             ${st.error_id}\n")
+        out.push("label_count          ${st.label_count}\n")
+        out.push("eps_present          ${st.eps_present}\n")
+        out.push("head_voltage         ${st.head_voltage}\n")
+        out.push("lock state           ${status_text(st.print_status)}\n")
+        let ver = get_version()?
+        out.push("\n-- firmware --\n")
+        out.push("HW: ${ver.hw}\n")
+        let pid_bytes: Vec<u8> = [(ver.pid >> 8).to_u8(), (ver.pid & 0xFF).to_u8()]
+        out.push("FW: ${ver.fw}  (PID 0x${std.enc.hex_str(pid_bytes)})\n")
+        if !want_sku {
+            out.push("\n(SKIP ESC U NFC query by default; pass status --sku to enable.)\n")
+        } else {
+            let raw = get_sku()?
+            if raw.len() == SKU_LEN && sku_magic_ok(raw) {
+                let info = parse_sku(raw)?
+                out.push("\n-- media / NFC --\n")
+                out.push("SKU                  ${info.sku}\n")
+                out.push("label_width_mm       ${info.label_width_mm}\n")
+                out.push("label_len_mm         ${info.label_len_mm}\n")
+                out.push("marker_pitch_mm      ${info.marker_pitch_mm}\n")
+                out.push("label_type           ${info.label_type}\n")
+                out.push("material             ${info.material}\n")
+                out.push("total_count          ${info.total_count}\n")
+            } else {
+                out.push("\nSKU reply did not parse (media may not be genuine NFC).\n")
+            }
+        }
+    }
+    close_device(dev)
+    std.sys.Stdio.write_out(out)?
+    ()
+}
+
+fn print_text(text: str) -> () needs { Libusb, std.sys.Stdio, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let dev = open_device(-1, -1)?
+    let head_dots = dev.head_dots
+    let feed_dots = (85.0 * PIXELS_PER_MM).to_u64()
+    let media_w = (28.0 * PIXELS_PER_MM).to_u64()
+    let pixels = render_demo_text(text, head_dots.to_u64(), feed_dots, media_w)
+    let print_data = encode_raster(pixels, head_dots)?
+    let width_lines = feed_dots.to_u32()
+    provide { Usb.Live(dev.transport_state()) } {
+        print_label(print_data, width_lines, DEFAULT_JOB_ID, true)?
+    }
+    close_device(dev)
+    std.sys.Stdio.write_out("Printed.\n")?
+    ()
+}
+
+pub fn run() -> () needs { Libusb, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let args = std.os.args()
+    let command = args.get(0) ?? "status"
+    if command == "status" {
+        let second = args.get(1) ?? ""
+        print_status(second == "--sku")?
+        return ()
+    }
+    if command == "print" {
+        let text = ""
+        for i in 1..args.len() {
+            if i > 1 { text.push(" ") }
+            text.push(args[i])
+        }
+        if text.len() == 0 { text.push("HELLO") }
+        print_text(text)?
+        return ()
+    }
+    std.sys.Stdio.eprintln("usage: dymo.demo [status | print [TEXT...]]")
+    ()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    provide { Libusb } {
+        try { run()?; 0 } catch {
+            Error.Malformed { .. } | Error.Timeout { .. } | Error.Locked
+            | Error.LockFailed | Error.Rejected { .. } | Error.Stuck { .. }
+            | Error.Transport { .. } | Error.DeviceNotFound | Error.DeviceOpen { .. } => {
+                std.sys.Stdio.eprintln("dymo: device or protocol error")
+                1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("dymo: I/O error")
+                1
+            },
+        }
+    }
+}

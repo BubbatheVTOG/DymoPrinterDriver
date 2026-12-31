@@ -1,0 +1,13 @@
+Package {
+    name: "dymo"
+    version: "0.2.0"
+    entry: "dymo.main"
+    ffi: Ffi {
+        symbols: ["dymo_usb_*"]
+        linux: Link {
+            c_sources: ["usb_shim.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2", "-I/usr/include/libusb-1.0"]
+            libs: ["usb-1.0"]
+        }
+    }
+}

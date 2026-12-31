@@ -1,0 +1,56 @@
+namespace dymo
+
+test "demo text render fills the canvas and centers inside the media width" {
+    let head_dots: u64 = 672
+    let feed_dots: u64 = 1003
+    let media_w: u64 = 330
+    let pixels = render_demo_text("HELLO WORLD", head_dots, feed_dots, media_w)
+    assert pixels.len() == head_dots * feed_dots
+    let dark_x_min: u64 = head_dots
+    let dark_x_max: u64 = 0
+    let dark_y_min: u64 = feed_dots
+    let dark_y_max: u64 = 0
+    let dark_count: u64 = 0
+    for y in 0..feed_dots {
+        for x in 0..head_dots {
+            if pixels[y * head_dots + x] == 0 {
+                dark_count += 1
+                if x < dark_x_min { dark_x_min = x }
+                if x > dark_x_max { dark_x_max = x }
+                if y < dark_y_min { dark_y_min = y }
+                if y > dark_y_max { dark_y_max = y }
+            }
+        }
+    }
+    // 11 glyph cells at scale 4: text width 11*6*4-4 = 260, height 28.
+    let expected_ox: u64 = (media_w - 260) / 2
+    let expected_oy: u64 = (feed_dots - 28) / 2
+    assert dark_count > 0
+    assert dark_x_min >= expected_ox
+    assert dark_x_max < expected_ox + 260
+    assert dark_y_min >= expected_oy
+    assert dark_y_max < expected_oy + 28
+    assert dark_x_max - dark_x_min > 200
+    assert dark_y_max - dark_y_min > 20
+}
+
+test "demo raster encodes to the printer line layout" {
+    let pixels = render_demo_text("A", 672, 1003, 330)
+    let data = encode_raster(pixels, 672)?
+    assert data.len() == 1003 * 84
+    let non_zero: u64 = 0
+    for b in data {
+        if b != 0 { non_zero += 1 }
+    }
+    assert non_zero > 0
+    assert non_zero < 1003 * 84
+}
+
+test "demo empty text leaves the label white" {
+    let pixels = render_demo_text("", 672, 1003, 330)
+    let non_white: u64 = 0
+    for p in pixels {
+        if p != 255 { non_white += 1 }
+    }
+    assert non_white == 0
+}

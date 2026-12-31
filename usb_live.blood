@@ -1,0 +1,119 @@
+/// Linux libusb-1.0 transport for the LabelWriter 5-series driver.
+namespace dymo
+
+pub extern service Libusb {
+    fn find(
+        bus: i32,
+        address: i32,
+        mut out_bus: i32,
+        mut out_addr: i32,
+        mut out_pid: i32,
+    ) -> i32 = "dymo_usb_find"
+
+    fn open(bus: i32, address: i32) -> Option<std.ffi.MutPtr<u8>> = "dymo_usb_open"
+    fn product(handle: std.ffi.MutPtr<u8>, mut buf: [u8]) -> i32 = "dymo_usb_product"
+    fn write(handle: std.ffi.MutPtr<u8>, data: [u8], timeout_ms: u32) -> i32 = "dymo_usb_write"
+    fn read(handle: std.ffi.MutPtr<u8>, mut buf: [u8], timeout_ms: u32) -> i32 = "dymo_usb_read"
+    fn clear_halt(handle: std.ffi.MutPtr<u8>) = "dymo_usb_clear_halt"
+    fn close(handle: std.ffi.MutPtr<u8>) = "dymo_usb_close"
+}
+
+pub fn usb_error_from_code(code: i32) -> UsbError {
+    if code == -1 { UsbError.Timeout }
+    else if code == -2 { UsbError.Stall }
+    else if code == -3 { UsbError.Disconnected }
+    else { UsbError.Io }
+}
+
+@derive(Copy, Eq, Show)
+pub struct DeviceInfo {
+    pub bus: i32
+    pub address: i32
+    pub pid: u16
+}
+
+pub struct LiveDevice {
+    pub handle: std.ffi.MutPtr<u8>
+    pub head_dots: u32
+    pub product: str
+}
+
+pub struct LiveState {
+    pub handle: std.ffi.MutPtr<u8>
+    pub head_dots: u32
+    pub product: str
+}
+
+/// Finds one supported 5-series device. Negative bus/address means any.
+pub fn find_device(bus: i32, address: i32) -> DeviceInfo needs { Libusb } fails { Error } {
+    let found_bus: i32 = 0
+    let found_addr: i32 = 0
+    let found_pid: i32 = 0
+    let rc = Libusb.find(bus, address, mut found_bus, mut found_addr, mut found_pid)
+    if rc == -5 { fail Error.DeviceNotFound }
+    if rc != 0 { fail Error.DeviceOpen { stage: "find" } }
+    let pid = found_pid.to_u16()
+    if !is_supported_pid(pid) { fail Error.DeviceNotFound }
+    DeviceInfo { bus: found_bus, address: found_addr, pid }
+}
+
+pub fn open_device(bus: i32, address: i32) -> LiveDevice needs { Libusb } fails { Error } {
+    let info = find_device(bus, address)?
+    let handle_opt = Libusb.open(info.bus, info.address)
+    let .Some(handle) = handle_opt else { fail Error.DeviceOpen { stage: "open" } }
+    let buf = std.bytes.Bytes.zeroed(128)
+    let n = Libusb.product(handle, mut buf.slice_mut(0, 128))
+    if n < 0 {
+        Libusb.close(handle)
+        fail Error.DeviceOpen { stage: "product" }
+    }
+    let product = std.text.from_utf8_lossy(buf.view_of()[0..n.to_u64()])
+    LiveDevice {
+        handle,
+        head_dots: head_dots_for_pid(info.pid),
+        product,
+    }
+}
+
+pub fn close_device(device: LiveDevice) needs { Libusb } {
+    Libusb.close(device.handle)
+}
+
+pub fn LiveDevice.transport_state(device: LiveDevice) -> LiveState {
+    LiveState {
+        handle: device.handle,
+        head_dots: device.head_dots,
+        product: device.product.clone(),
+    }
+}
+
+/// Real USB transport backed by the libusb shim.
+pub layer Usb.Live(move state: LiveState): Usb needs { Libusb } {
+    fn product() -> str {
+        state.product.clone()
+    }
+
+    fn head_dots() -> u32 {
+        state.head_dots
+    }
+
+    fn write(data: [u8]) fails { UsbError } {
+        let rc = Libusb.write(state.handle, data, 5000)
+        if rc < 0 { fail usb_error_from_code(rc) }
+        if rc.to_u64() != data.len { fail UsbError.Io }
+    }
+
+    fn read(max: u64, timeout_ms: u64) -> Vec<u8> fails { UsbError } {
+        let cap = if max == 0 || max > 65_536 { 65_536 } else { max }
+        let buf = std.bytes.Bytes.zeroed(cap)
+        let slice = buf.slice_mut(0, cap)
+        let rc = Libusb.read(state.handle, mut slice, timeout_ms.to_u32())
+        if rc < 0 { fail usb_error_from_code(rc) }
+        buf.truncate(rc.to_u64())
+        buf.into_vec()
+    }
+
+    fn clear_halt() {
+        Libusb.clear_halt(state.handle)
+    }
+}
