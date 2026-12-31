@@ -1,0 +1,73 @@
+---
+name: dymo-labelwriter
+description: Maintain, extend, test or debug the DYMO LabelWriter 550 Blood driver, web server, SQLite queue, label designer or Raspberry Pi cross-build in this repository. Use when editing driver/ or server/ Blood code, web/ frontend files, label geometry, LW5 wire framing, print jobs, USB/libusb behavior, or diagnosing printer/server failures.
+---
+
+# DYMO LabelWriter project skill
+
+Read this before changing driver, server, persistence, protocol, or frontend behavior.
+Keep the separation of concerns below; do not collapse layers to save lines.
+
+## Architecture boundaries
+
+| Layer | Files | Owns | Must not |
+|---|---|---|---|
+| Protocol | `driver/protocol.blood` | LW5 constants, frames, status/version/SKU decode, raster packing, `Error.message` | touch USB, DB, HTTP |
+| Transport service | `driver/usb.blood`, `driver/usb_live.blood`, `driver/usb_shim.c` | `Usb` service, live libusb layer, scripted mock, `dymo.usb` logs | know label geometry or queues |
+| Driver ops | `driver/driver.blood` | lock acquisition, standby retries, handshake, job sequencing | touch files/HTTP/DB |
+| Media/raster | `driver/media.blood` | mm↔dots, PNG→LW5 raster (rotate 90° CW), dark threshold | depend on server code |
+| Printer adapter | `server/printer.blood` | `Printer` service: live driver + mock, status view, print attempts, `dymo.printer` logs | touch DB/HTTP |
+| Persistence/queue | `server/backend.blood` | SQLite schema, labels/jobs/printer_state, queue tick, legacy import, `dymo.db`/`dymo.queue` logs | own HTTP route IDs or UI |
+| HTTP/API | `server/web.blood`, `server/observe.blood` | routes, JSON responses, static files, request logs | issue raw libusb calls |
+| Entry point | `server/main.blood` | env/config, log sink, provide stack, startup errors | contain business logic |
+| Frontend | `web/` | reusable DOM components, canvas renderer, QR encoder, queue/status UI | add npm/CDN dependencies |
+| Demo | `demo/demo.blood` | small hardware smoke CLI (`blood run dymo.main -- status\|print`) | grow into the app |
+
+## Commands
+
+```sh
+blood check
+blood test            # all Blood tests
+blood lint
+blood build -o dymo-server
+blood run dymo.web.main
+DYMO_LOG_LEVEL=debug blood run dymo.web.main   # USB/printer debug events
+blood run dymo.main -- status
+node --check web/app.js && node --check web/qr.js
+```
+
+Env: `DYMO_PORT=8080`, `DYMO_DATA_DIR=data`, `DYMO_WEB_DIR=web`. Tests use `TempDir` and `sql.sqlite.Open`/`Memory`; never rely on the live `data/` directory.
+
+## Invariants to preserve
+
+- **LW5 wire format:** `ESC` frames; job head = `ESC s <job u32LE>`, `ESC i`, `ESC C <density>`, `ESC n <index u16LE>`, `ESC D 1 2 <width_lines u32LE> <head_dots u32LE> <data>`, `ESC G`; await `ESC A 0` + 32-byte status; footer `ESC E` (optional tear) + `ESC Q`. Status is 32 bytes (offsets in protocol tests), version 34, SKU 63 (magic 0xCAB6). Raster lines are `head_dots/8` bytes (84 for 672, 156 for 1248), MSB-first, dark = grayscale < 128, transparent composited on white. `ESC U` (SKU) is dangerous and off by default.
+- **Label geometry:** `width_mm` is across the print head, 5–56 mm; `length_mm` is along feed, 10–200 mm. Dot size `floor(mm * (300/25.4))`; Blood `dymo.mm_to_px` and JS `mmToPx` must agree. Design PNG is `length_px × width_px` landscape; raster rotates 90° CW: feed line = design x, head dot = `media_w - 1 - design y`, media left edge at head dot 0. Server validates PNG dimensions against requested geometry; jobs persist geometry + PNG blob so reprints keep the original size.
+- **Design JSON:** `{ version, name, width_mm, length_mm, elements }`. Elements: `text`, `rect`, `ellipse`, `line`, `image` (data URL), `qr` (`qrType` text/wifi/contact/email + fields/data + ecl). Server stores raw JSON as TEXT but extracts `name`, `width_mm`, `length_mm` for metadata. Old designs lack dimensions → default 27×87.
+- **SQLite:** `data/dymo.db` tables `settings`, `labels`, `jobs`, `printer_state`. `labels` holds raw design TEXT; `jobs` holds PNG BLOB; `printer_state` is the last-known snapshot shown as cached when offline. Legacy JSON files (`labels.json`/`labels/*.json`, `jobs.json`/`jobs/*.png`) import once when `settings.legacy_json_imported` is absent. Schema changes must preserve existing rows and add a migration test.
+- **Concurrency/queue:** one tick per 200 ms processes at most one queued job synchronously; exactly one printer handle at a time. Queue statuses: `queued`, `printing`, `printed`, `failed`, `canceled`. Submit validates copies 1–50 and PNG geometry; cancel only queued; retry only failed/canceled; reprint copies PNG to a new queued job.
+- **Errors:** use typed errors with actionable messages: operation + actual vs expected (see `dymo.Error.message`, `BackendError`, `geometry_px`, `validate_label_png`). HTTP maps NotFound→404, BadRequest→422, Io→500; invalid JSON/base64/PNG gets 422 with reason. Never swallow a failure without a log or explicit fallback; migration failures log Warn and continue.
+- **Logging:** structured via `std.Log` + `log.Stderr` (JSON lines, UTC RFC3339, fixed fields). Targets/fields: `dymo.server` (server_started: port/data_dir/web_dir), `dymo.http` (http_request: method/path/status/duration_ms), `dymo.queue` (job_queued/job_finished/...: job_id/status/copies/width_px/length_px/duration_ms/error), `dymo.printer` (printer_status, print_started/finished/failed), `dymo.usb` (usb_io: op/outcome/bytes/timeout_ms/duration_ms/error), `dymo.db` (database_error: op/error; legacy imports). Log once where failure is handled; never log bodies, secrets, or large payloads.
+
+## Changing safely
+
+- **Add/change LW5 opcode:** update `driver/protocol.blood` constant/encoder + `driver/protocol_tests.blood` byte assertions; add driver op + mock wire test in `driver/driver_tests.blood`; ensure `Error.message` names malformed/timeout cases.
+- **Add API endpoint:** add helper + route ID in `server/web.blood` (update `method_name` only for HTTP methods), service op + SQLite layer in `server/backend.blood`, model with `@derive(std.Json)`; add loopback test in `server/web_tests.blood` using `Printer.Mock` + temp SQLite. Update README API table.
+- **Add label element type:** extend JS `normalizeElement`, `drawElement`, `renderInspector`, `elementBounds`/hit/resize, layer label, and print export; no `innerHTML` — use `h()`/`fieldComponent()`/`button()`/`grid()` reusable DOM builders. Server treats JSON opaquely; if geometry/validation changes, update server + tests.
+- **Add label preset/size:** update `MediaConfig` in `server/web.blood` and frontend default config fallback; ensure width ≤ 56mm and `mmToPx` matches; test server rejection on out-of-range sizes.
+- **Add schema column/table:** add `CREATE TABLE IF NOT EXISTS`/compatible ALTER path in `init_schema`, persist/read in `Backend.Live`, add legacy/import test, and update `README.md` persistence section.
+- **Add log event:** use `server/observe.blood` helpers with fixed target/fields; keep `log_usb_event` in `driver/observe.blood`; document new target/fields here and in README. Use `std.Log.Null` in tests that don't assert logs.
+
+## Debugging runbook
+
+1. Reproduce without hardware: `blood test` (wiremock `Usb.Mock`, `Printer.Mock`, `TempDir` SQLite). Start server with `DYMO_DATA_DIR=$(mktemp -d) DYMO_LOG_LEVEL=debug`.
+2. Hardware: `lsusb | grep 0922` should show `0922:0028/0029/002a`; `ls -l /dev/bus/usb/...` and udev rule `SUBSYSTEM=="usb", ATTR{idVendor}=="0922", MODE="0666"`. If absent, wake the printer with its power button (bright light) and check a data cable/port; standby disconnects USB.
+3. Kernel bus evidence: `udevadm monitor --kernel --subsystem-match=usb` or `sudo dmesg -w` while replugging; no events = cable/port/printer hardware, not software.
+4. Server logs (`DYMO_LOG_LEVEL=debug`): `dymo.http` request status, `dymo.queue` job transitions, `dymo.printer` probes/prints, `dymo.usb` raw transfer outcomes, `dymo.db` SQL errors. A `Timeout` read is normal during standby polling; `Disconnected`/`Stall`/`Io` show USB problems.
+5. Print test: `blood run dymo.main -- status` then `-- print HELLO`; browser test via `curl`/Chromium, job/submit/preview APIs. Remember `ESC U` (`status --sku`) can hang USB until power cycle.
+
+## Testing expectations
+
+- Protocol byte tests, mock wire tests, backend/SQLite tests (including legacy import), HTTP loopback tests, and media raster tests must stay green (`blood test`).
+- Frontend: `node --check web/app.js web/qr.js`; exercise via headless Chromium/API when changing UI; verify no JS exceptions.
+- Cross-build: `BLOOD_CPU=generic blood build --target linux-arm64 -o /tmp/dymo-server-arm64` with an aarch64 glibc+libusb sysroot; Pi Zero 2 W needs 64-bit OS and `BLOOD_CPU=generic`.
+- Cleanup: remove temporary test data, binaries and probes before finishing; never commit `data/`, binaries, or credentials.

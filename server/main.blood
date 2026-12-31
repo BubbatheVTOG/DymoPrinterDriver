@@ -16,8 +16,9 @@ priv fn env_port() -> u16 needs { std.sys.Env } {
     if value > 0 && value <= 65535 { value.to_u16() } else { 8080 }
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host, dymo.Libusb } {
+pub fn main() -> u8 needs { std.sys.Env } {
+    let log_level = if env_or("DYMO_LOG_LEVEL", "info") == "debug" { std.log.Level.Debug } else { std.log.Level.Info }
+    provide { std.sys.Host, dymo.Libusb, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Json, min_level: log_level }) } {
         try {
             let data_dir = env_or("DYMO_DATA_DIR", "data")
             let web_dir = env_or("DYMO_WEB_DIR", "web")
@@ -26,13 +27,17 @@ pub fn main() -> u8 {
             let db_path = "${data_dir}/dymo.db"
             provide { sql.sqlite.Open(db_path, .{}) } {
                 init_schema(data_dir)?
-                provide { Printer.Live, Backend.Live, WebApp(web_dir) } {
+                provide { Printer.Live, Backend.Live, WebApp(web_dir.clone()) } {
                     let options = http.ServeOptions {
                         addr: http.ANY_ADDR,
                         config: http.Config { max_body: 16_777_216 },
                         tick_ms: Option.Some(200u64),
                     }
-                    std.sys.Stdio.eprintln("DYMO web server listening on http://0.0.0.0:${port}")
+                    std.Log.log(std.log.Level.Info, "dymo.server", "server_started", [
+                        std.log.Field.Uint("port", port.to_u64()),
+                        std.log.Field.Str("data_dir", data_dir),
+                        std.log.Field.Str("web_dir", web_dir),
+                    ])
                     http.serve_with(port, options, |_ms: u64| -> http.TickAction {
                         let _ = Backend.tick()
                         http.TickAction.Continue
@@ -41,12 +46,20 @@ pub fn main() -> u8 {
             }
             0
         } catch {
-            BackendError.NotFound | BackendError.BadRequest { .. } | BackendError.Io { .. } => {
-                std.sys.Stdio.eprintln("dymo web: backend error")
+            BackendError.NotFound => {
+                std.sys.Stdio.eprintln("dymo web: startup failed: backend resource not found")
                 1
             },
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("dymo web: I/O error")
+            BackendError.BadRequest { message } => {
+                std.sys.Stdio.eprintln("dymo web: startup failed: invalid request: ${message}")
+                1
+            },
+            BackendError.Io { message } => {
+                std.sys.Stdio.eprintln("dymo web: startup failed: backend I/O error: ${message}")
+                1
+            },
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("dymo web: startup failed: I/O error on ${path}: ${kind}")
                 1
             },
             http.RouteConflict.Duplicate { .. } | http.RouteConflict.AmbiguousParam { .. }

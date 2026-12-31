@@ -75,12 +75,17 @@ pub service Printer {
 }
 
 /// Real printer layer backed by the libusb driver.
-pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock } {
+pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock, std.Log } {
     fn status() -> PrinterStatusView {
+        let started = std.perf.now_ns()
         let now = wall_ms()
         let opened: Option<dymo.LiveDevice> = try dymo.open_device(-1, -1)
         match opened {
-            .None => offline_status(now),
+            .None => {
+                let out = offline_status(now)
+                log_printer_probe(false, false, 0, out.error, (std.perf.now_ns() - started) / 1_000_000)
+                out
+            },
             .Some(dev) => {
                 let product = dev.product.clone()
                 let head_dots = dev.head_dots
@@ -88,48 +93,58 @@ pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock } {
                 defer dymo.close_device(dev)
                 provide { dymo.Usb.Live(transport) } {
                     let result: Result<dymo.Status, dymo.Error> = try { dymo.get_status(0, 1500)? }
+                    let elapsed_ms = (std.perf.now_ns() - started) / 1_000_000
                     match result {
-                        .Ok(st) => PrinterStatusView {
-                            connected: true,
-                            responsive: true,
-                            error: "",
-                            product,
-                            head_dots: head_dots.to_u64(),
-                            print_status: st.print_status.to_u64(),
-                            print_status_text: dymo.status_text(st.print_status),
-                            job_id: st.job_id.to_u64(),
-                            label_index: st.label_index.to_u64(),
-                            head_state: st.head_state.to_u64(),
-                            density: st.density.to_u64(),
-                            bay_status: st.bay_status.to_u64(),
-                            sku: st.sku.clone(),
-                            error_id: st.error_id.to_u64(),
-                            label_count: st.label_count.to_u64(),
-                            eps_present: st.eps_present,
-                            head_voltage: st.head_voltage.to_u64(),
-                            last_checked_ms: wall_ms(),
-                            cached: false,
+                        .Ok(st) => {
+                            let out = PrinterStatusView {
+                                connected: true,
+                                responsive: true,
+                                error: "",
+                                product,
+                                head_dots: head_dots.to_u64(),
+                                print_status: st.print_status.to_u64(),
+                                print_status_text: dymo.status_text(st.print_status),
+                                job_id: st.job_id.to_u64(),
+                                label_index: st.label_index.to_u64(),
+                                head_state: st.head_state.to_u64(),
+                                density: st.density.to_u64(),
+                                bay_status: st.bay_status.to_u64(),
+                                sku: st.sku.clone(),
+                                error_id: st.error_id.to_u64(),
+                                label_count: st.label_count.to_u64(),
+                                eps_present: st.eps_present,
+                                head_voltage: st.head_voltage.to_u64(),
+                                last_checked_ms: wall_ms(),
+                                cached: false,
+                            }
+                            log_printer_probe(true, true, st.print_status.to_u64(), "", elapsed_ms)
+                            out
                         },
-                        .Err(err) => PrinterStatusView {
-                            connected: true,
-                            responsive: false,
-                            error: "$err",
-                            product,
-                            head_dots: head_dots.to_u64(),
-                            print_status: 0,
-                            print_status_text: "not answering",
-                            job_id: 0,
-                            label_index: 0,
-                            head_state: 0,
-                            density: 0,
-                            bay_status: 0,
-                            sku: "",
-                            error_id: 0,
-                            label_count: 0,
-                            eps_present: false,
-                            head_voltage: 0,
-                            last_checked_ms: wall_ms(),
-                            cached: false,
+                        .Err(err) => {
+                            let message = err.message()
+                            let out = PrinterStatusView {
+                                connected: true,
+                                responsive: false,
+                                error: message,
+                                product,
+                                head_dots: head_dots.to_u64(),
+                                print_status: 0,
+                                print_status_text: "not answering",
+                                job_id: 0,
+                                label_index: 0,
+                                head_state: 0,
+                                density: 0,
+                                bay_status: 0,
+                                sku: "",
+                                error_id: 0,
+                                label_count: 0,
+                                eps_present: false,
+                                head_voltage: 0,
+                                last_checked_ms: wall_ms(),
+                                cached: false,
+                            }
+                            log_printer_probe(true, false, 0, out.error, elapsed_ms)
+                            out
                         },
                     }
                 }
@@ -138,8 +153,13 @@ pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock } {
     }
 
     fn print_png(png: [u8], copies: u32, media_w: u64, feed_len: u64) -> () fails { PrintError } {
+        let started = std.perf.now_ns()
+        log_print_event("print_started", copies, media_w, feed_len, 0, "")
         let opened: Option<dymo.LiveDevice> = try dymo.open_device(-1, -1)
-        let .Some(dev) = opened else { fail PrintError.NoDevice }
+        let .Some(dev) = opened else {
+            log_print_event("print_failed", copies, media_w, feed_len, (std.perf.now_ns() - started) / 1_000_000, "no DYMO device found")
+            fail PrintError.NoDevice
+        }
         let transport = dev.transport_state()
         defer dymo.close_device(dev)
         provide { dymo.Usb.Live(transport) } {
@@ -147,17 +167,26 @@ pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock } {
             let raster = try {
                 dymo.raster_from_png(png, head_dots, media_w, feed_len)?
             } catch {
-                e => fail PrintError.RasterFailed { message: "$e" },
+                e => {
+                    let message = "raster conversion failed: $e"
+                    log_print_event("print_failed", copies, media_w, feed_len, (std.perf.now_ns() - started) / 1_000_000, message.clone())
+                    fail PrintError.RasterFailed { message }
+                },
             }
             let remaining = copies
             while remaining > 0 {
                 try {
                     dymo.print_label(raster.data, raster.width_lines, dymo.DEFAULT_JOB_ID, true)?
                 } catch {
-                    e => fail PrintError.PrintFailed { message: "$e" },
+                    e => {
+                        let message = e.message()
+                        log_print_event("print_failed", copies, media_w, feed_len, (std.perf.now_ns() - started) / 1_000_000, message.clone())
+                        fail PrintError.PrintFailed { message }
+                    },
                 }
                 remaining -= 1
             }
+            log_print_event("print_finished", copies, media_w, feed_len, (std.perf.now_ns() - started) / 1_000_000, "")
         }
     }
 }

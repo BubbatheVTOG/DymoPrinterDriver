@@ -16,7 +16,7 @@ priv fn response_text(resp: http.Response) -> str {
 }
 
 test "web API serves labels, jobs, printer status and static files" {
-    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
         let td = std.r#test.TempDir.with_prefix("dymo-web")?
         defer { std.r#test.TempDir.close_quiet(move td) }
         let web_dir = td.join("web")?

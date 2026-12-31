@@ -1,0 +1,21 @@
+/// Kernel of structured logging for the USB transport boundary.
+namespace dymo
+
+pub fn log_usb_event(
+    op: str,
+    outcome: str,
+    bytes_len: u64,
+    timeout_ms: u64,
+    duration_ms: u64,
+    error: str,
+) needs { std.Log } {
+    let level = if outcome == "ok" { std.log.Level.Debug } else if outcome == "timeout" { std.log.Level.Debug } else if outcome == "io" { std.log.Level.Error } else { std.log.Level.Warn }
+    std.Log.log(level, "dymo.usb", "usb_io", [
+        std.log.Field.Str("op", op),
+        std.log.Field.Str("outcome", outcome),
+        std.log.Field.Uint("bytes", bytes_len),
+        std.log.Field.Uint("timeout_ms", timeout_ms),
+        std.log.Field.Uint("duration_ms", duration_ms),
+        std.log.Field.Str("error", error),
+    ])
+}

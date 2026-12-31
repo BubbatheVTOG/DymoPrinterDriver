@@ -101,7 +101,7 @@ pub fn render_demo_text(
     pixels
 }
 
-fn print_status(want_sku: bool) -> () needs { Libusb, std.sys.Stdio, std.sys.Clock } fails { Error, std.sys.IoError } {
+fn print_status(want_sku: bool) -> () needs { Libusb, std.sys.Stdio, std.sys.Clock, std.Log } fails { Error, std.sys.IoError } {
     let dev = open_device(-1, -1)?
     let product = dev.product.clone()
     let head_dots = dev.head_dots
@@ -151,7 +151,7 @@ fn print_status(want_sku: bool) -> () needs { Libusb, std.sys.Stdio, std.sys.Clo
     ()
 }
 
-fn print_text(text: str) -> () needs { Libusb, std.sys.Stdio, std.sys.Clock } fails { Error, std.sys.IoError } {
+fn print_text(text: str) -> () needs { Libusb, std.sys.Stdio, std.sys.Clock, std.Log } fails { Error, std.sys.IoError } {
     let dev = open_device(-1, -1)?
     let head_dots = dev.head_dots
     let feed_dots = (85.0 * PIXELS_PER_MM).to_u64()
@@ -167,7 +167,7 @@ fn print_text(text: str) -> () needs { Libusb, std.sys.Stdio, std.sys.Clock } fa
     ()
 }
 
-pub fn run() -> () needs { Libusb, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { Error, std.sys.IoError } {
+pub fn run() -> () needs { Libusb, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.Log } fails { Error, std.sys.IoError } {
     let args = std.os.args()
     let command = args.get(0) ?? "status"
     if command == "status" {
@@ -190,7 +190,7 @@ pub fn run() -> () needs { Libusb, std.sys.Env, std.sys.Stdio, std.sys.Clock } f
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Clock } {
-    provide { Libusb } {
+    provide { Libusb, std.Log.Null } {
         try { run()?; 0 } catch {
             Error.Malformed { .. } | Error.Timeout { .. } | Error.Locked
             | Error.LockFailed | Error.Rejected { .. } | Error.Stuck { .. }

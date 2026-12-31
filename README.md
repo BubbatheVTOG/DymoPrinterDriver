@@ -73,6 +73,7 @@ Environment variables:
 | `DYMO_PORT` | `8080` | HTTP listen port |
 | `DYMO_DATA_DIR` | `data` | SQLite database directory (`dymo.db`) |
 | `DYMO_WEB_DIR` | `web` | Static web app directory |
+| `DYMO_LOG_LEVEL` | `info` | Set to `debug` for USB/printer probe and successful I/O logs |
 
 ### Driver demo CLI
 
@@ -106,6 +107,25 @@ blood run dymo.main -- print "HELLO"
   remaining, print status, density, bay status and head voltage. When the
   printer is offline or asleep, the last known state from SQLite is shown with
   a cached badge.
+
+## Logging and diagnostics
+
+Structured JSONL logs go to stderr via Blood's `log.Stderr` sink (`std.Log`). Default
+level is `info`; `DYMO_LOG_LEVEL=debug` adds USB transfer and printer probe events.
+
+| Target | Events / fields |
+|---|---|
+| `dymo.server` | `server_started`: port, data_dir, web_dir |
+| `dymo.http` | `http_request`: method, path, status, duration_ms |
+| `dymo.queue` | `job_queued`, `job_finished`, `job_canceled`, `job_requeued`, `job_reprinted`: job_id, status, copies, width_px, length_px, duration_ms, error |
+| `dymo.printer` | `printer_status`: connected, responsive, print_status, duration_ms, error; `print_started`/`print_finished`/`print_failed`: copies, width_px, length_px, duration_ms, error |
+| `dymo.usb` | `usb_io`: op, outcome, bytes, timeout_ms, duration_ms, error; `clear_halt` |
+| `dymo.db` | `database_error`: op, error; legacy import events with count/error |
+
+Errors are typed and carry context (operation, actual vs expected): driver
+`Error.message`, `BackendError` HTTP mapping, geometry/PNG validation messages,
+and JSON/base64 parse errors with byte offset. The repo includes a project skill at
+`.agents/skills/dymo-labelwriter/SKILL.md` and root `AGENTS.md` for maintainers.
 
 ## Persistence
 

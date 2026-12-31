@@ -90,7 +90,16 @@ pub fn LiveDevice.transport_state(device: LiveDevice) -> LiveState {
 }
 
 /// Real USB transport backed by the libusb shim.
-pub layer Usb.Live(move state: LiveState): Usb needs { Libusb } {
+priv fn outcome_name(e: UsbError) -> str {
+    match e {
+        .Timeout => "timeout",
+        .Stall => "stall",
+        .Disconnected => "disconnected",
+        .Io => "io",
+    }
+}
+
+pub layer Usb.Live(move state: LiveState): Usb needs { Libusb, std.Log } {
     fn product() -> str {
         state.product.clone()
     }
@@ -100,22 +109,42 @@ pub layer Usb.Live(move state: LiveState): Usb needs { Libusb } {
     }
 
     fn write(data: [u8]) fails { UsbError } {
+        let started = std.perf.now_ns()
         let rc = Libusb.write(state.handle, data, 5000)
-        if rc < 0 { fail usb_error_from_code(rc) }
-        if rc.to_u64() != data.len { fail UsbError.Io }
+        let duration_ms = (std.perf.now_ns() - started) / 1_000_000
+        if rc < 0 {
+            let err = usb_error_from_code(rc)
+            log_usb_event("write", outcome_name(err), data.len, 5000, duration_ms, err.message())
+            fail err
+        }
+        if rc.to_u64() != data.len {
+            log_usb_event("write", "short_write", data.len, 5000, duration_ms, "short write: sent ${rc} of ${data.len} bytes")
+            fail UsbError.Io
+        }
+        log_usb_event("write", "ok", data.len, 5000, duration_ms, "")
     }
 
     fn read(max: u64, timeout_ms: u64) -> Vec<u8> fails { UsbError } {
         let cap = if max == 0 || max > 65_536 { 65_536 } else { max }
+        let started = std.perf.now_ns()
         let buf = std.bytes.Bytes.zeroed(cap)
         let slice = buf.slice_mut(0, cap)
         let rc = Libusb.read(state.handle, mut slice, timeout_ms.to_u32())
-        if rc < 0 { fail usb_error_from_code(rc) }
+        let duration_ms = (std.perf.now_ns() - started) / 1_000_000
+        if rc < 0 {
+            let err = usb_error_from_code(rc)
+            log_usb_event("read", outcome_name(err), 0, timeout_ms, duration_ms, err.message())
+            fail err
+        }
+        log_usb_event("read", "ok", rc.to_u64(), timeout_ms, duration_ms, "")
         buf.truncate(rc.to_u64())
         buf.into_vec()
     }
 
     fn clear_halt() {
+        std.Log.log(std.log.Level.Debug, "dymo.usb", "clear_halt", [
+            std.log.Field.Str("op", "clear_halt"),
+        ])
         Libusb.clear_halt(state.handle)
     }
 }

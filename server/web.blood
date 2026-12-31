@@ -33,6 +33,21 @@ pub struct SubmitJobRequest {
     pub png_base64: str
 }
 
+priv fn method_name(m: http.Method) -> str {
+    match m {
+        .Get => "GET",
+        .Post => "POST",
+        .Put => "PUT",
+        .Patch => "PATCH",
+        .Delete => "DELETE",
+        .Head => "HEAD",
+        .Options => "OPTIONS",
+        .Trace => "TRACE",
+        .Connect => "CONNECT",
+        .Query => "QUERY",
+    }
+}
+
 priv fn error_response(status: u16, message: str) -> http.Response {
     http.Response.error_json(status, "error", message)
 }
@@ -114,12 +129,12 @@ priv fn get_job_png_resp(id: u64) -> http.Response needs { Backend } {
 
 priv fn submit_job_resp(body: [u8]) -> http.Response needs { Backend } {
     let parsed = try { std.json.decode_bytes<SubmitJobRequest>(body)? } catch {
-        std.json.Bad { .. } => return error_response(422, "invalid job JSON"),
+        e => return error_response(422, "invalid job JSON (byte ${e.offset()})"),
     }
     let png = try {
         std.enc.base64_decode_vec(std.bytes.of_str(parsed.png_base64), std.enc.Base64.Standard)?
     } catch {
-        std.Malformed { .. } => return error_response(422, "png_base64 is not valid base64"),
+        std.Malformed { .. } => return error_response(422, "png_base64 is not valid standard base64"),
     }
     let result: Result<JobRecord, BackendError> = try Backend.submit_job(
         parsed.name,
@@ -167,7 +182,7 @@ priv fn delete_job_resp(id: u64) -> http.Response needs { Backend } {
     }
 }
 
-pub layer WebApp(move web_dir: str): http.App needs { Backend, std.sys.Fs } {
+pub layer WebApp(move web_dir: str): http.App needs { Backend, std.sys.Fs, std.Log } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/", 0)?
         b.add(http.Method.Get, "/app.js", 1)?
@@ -191,6 +206,17 @@ pub layer WebApp(move web_dir: str): http.App needs { Backend, std.sys.Fs } {
     }
 
     fn handle(mut req: http.Request) -> http.Response {
+        let started = std.perf.now_ns()
+        let method = method_name(http.Request.method(req))
+        let path: str = std.text.from_utf8_lossy(http.Request.path(req))
+        let response = dispatch(web_dir, mut req)
+        let duration_ms = (std.perf.now_ns() - started) / 1_000_000
+        log_http_request(method, path, response.status, duration_ms)
+        response
+    }
+}
+
+priv fn dispatch(web_dir: str, mut req: http.Request) -> http.Response needs { Backend, std.sys.Fs } {
         if http.unmatched_response(req) is .Some(answer) { return answer }
         match req.route_id {
             0 => serve_static(web_dir, "index.html", req),
@@ -203,43 +229,42 @@ pub layer WebApp(move web_dir: str): http.App needs { Backend, std.sys.Fs } {
             7 => create_label_resp(http.Request.body_bytes(req)),
             8 => match parse_id(req) {
                 .Some(id) => get_label_resp(id),
-                .None => error_response(400, "invalid label id"),
+                .None => error_response(400, "invalid label id: expected unsigned integer"),
             },
             9 => match parse_id(req) {
                 .Some(id) => update_label_resp(id, http.Request.body_bytes(req)),
-                .None => error_response(400, "invalid label id"),
+                .None => error_response(400, "invalid label id: expected unsigned integer"),
             },
             10 => match parse_id(req) {
                 .Some(id) => delete_label_resp(id),
-                .None => error_response(400, "invalid label id"),
+                .None => error_response(400, "invalid label id: expected unsigned integer"),
             },
             11 => list_jobs_resp(),
             12 => submit_job_resp(http.Request.body_bytes(req)),
             13 => match parse_id(req) {
                 .Some(id) => get_job_resp(id),
-                .None => error_response(400, "invalid job id"),
+                .None => error_response(400, "invalid job id: expected unsigned integer"),
             },
             14 => match parse_id(req) {
                 .Some(id) => get_job_png_resp(id),
-                .None => error_response(400, "invalid job id"),
+                .None => error_response(400, "invalid job id: expected unsigned integer"),
             },
             15 => match parse_id(req) {
                 .Some(id) => cancel_job_resp(id),
-                .None => error_response(400, "invalid job id"),
+                .None => error_response(400, "invalid job id: expected unsigned integer"),
             },
             16 => match parse_id(req) {
                 .Some(id) => retry_job_resp(id),
-                .None => error_response(400, "invalid job id"),
+                .None => error_response(400, "invalid job id: expected unsigned integer"),
             },
             17 => match parse_id(req) {
                 .Some(id) => reprint_job_resp(id),
-                .None => error_response(400, "invalid job id"),
+                .None => error_response(400, "invalid job id: expected unsigned integer"),
             },
             18 => match parse_id(req) {
                 .Some(id) => delete_job_resp(id),
-                .None => error_response(400, "invalid job id"),
+                .None => error_response(400, "invalid job id: expected unsigned integer"),
             },
             _ => http.Response.status(404),
         }
-    }
 }

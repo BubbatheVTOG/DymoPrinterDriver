@@ -1,0 +1,91 @@
+/// Structured logging helpers for the server and transport boundaries.
+///
+/// Stable field names make logs grep-able and machine-readable:
+/// - dymo.http: method, path, status, duration_ms
+/// - dymo.queue: event, job_id, status, copies, width_px, length_px, duration_ms, error
+/// - dymo.printer: connected, responsive, print_status, duration_ms, error
+/// - dymo.db: op, error
+/// - dymo.usb: op, outcome, bytes, timeout_ms, duration_ms, error
+namespace dymo.web
+
+pub fn log_http_request(method: str, path: str, status: u16, duration_ms: u64) needs { std.Log } {
+    let level = if status >= 500 { std.log.Level.Error } else if status >= 400 { std.log.Level.Warn } else { std.log.Level.Info }
+    std.Log.log(level, "dymo.http", "http_request", [
+        std.log.Field.Str("method", method),
+        std.log.Field.Str("path", path),
+        std.log.Field.Uint("status", status.to_u64()),
+        std.log.Field.Uint("duration_ms", duration_ms),
+    ])
+}
+
+pub fn log_job_event(
+    event: str,
+    job_id: u64,
+    status: str,
+    copies: u32,
+    width_px: u64,
+    length_px: u64,
+    error: str,
+    duration_ms: u64,
+) needs { std.Log } {
+    let level = if status == "failed" { std.log.Level.Error } else if status == "canceled" { std.log.Level.Warn } else { std.log.Level.Info }
+    std.Log.log(level, "dymo.queue", event, [
+        std.log.Field.Uint("job_id", job_id),
+        std.log.Field.Str("status", status),
+        std.log.Field.Uint("copies", copies.to_u64()),
+        std.log.Field.Uint("width_px", width_px),
+        std.log.Field.Uint("length_px", length_px),
+        std.log.Field.Uint("duration_ms", duration_ms),
+        std.log.Field.Str("error", error),
+    ])
+}
+
+pub fn log_printer_probe(
+    connected: bool,
+    responsive: bool,
+    print_status: u64,
+    error: str,
+    duration_ms: u64,
+) needs { std.Log } {
+    let level = if error.len() > 0 || !responsive { std.log.Level.Warn } else { std.log.Level.Debug }
+    std.Log.log(level, "dymo.printer", "printer_status", [
+        std.log.Field.Bool("connected", connected),
+        std.log.Field.Bool("responsive", responsive),
+        std.log.Field.Uint("print_status", print_status),
+        std.log.Field.Uint("duration_ms", duration_ms),
+        std.log.Field.Str("error", error),
+    ])
+}
+
+pub fn log_print_event(
+    event: str,
+    copies: u32,
+    width_px: u64,
+    length_px: u64,
+    duration_ms: u64,
+    error: str,
+) needs { std.Log } {
+    let level = if event == "print_failed" { std.log.Level.Error } else if event == "print_started" { std.log.Level.Info } else { std.log.Level.Info }
+    std.Log.log(level, "dymo.printer", event, [
+        std.log.Field.Uint("copies", copies.to_u64()),
+        std.log.Field.Uint("width_px", width_px),
+        std.log.Field.Uint("length_px", length_px),
+        std.log.Field.Uint("duration_ms", duration_ms),
+        std.log.Field.Str("error", error),
+    ])
+}
+
+pub fn log_db_error(op: str, detail: str) needs { std.Log } {
+    std.Log.log(std.log.Level.Error, "dymo.db", "database_error", [
+        std.log.Field.Str("op", op),
+        std.log.Field.Str("error", detail),
+    ])
+}
+
+pub fn log_migration(event: str, count: u64, error: str) needs { std.Log } {
+    let level = if error.len() > 0 { std.log.Level.Warn } else { std.log.Level.Info }
+    std.Log.log(level, "dymo.db", event, [
+        std.log.Field.Uint("count", count),
+        std.log.Field.Str("error", error),
+    ])
+}

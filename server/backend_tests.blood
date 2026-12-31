@@ -6,7 +6,7 @@ priv fn white_label_png() -> Vec<u8> fails { image.Error } {
 }
 
 test "backend label CRUD persists across state reloads" {
-    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
         let td = std.r#test.TempDir.with_prefix("dymo-labels")?
         defer { std.r#test.TempDir.close_quiet(move td) }
         let data_dir = td.join("data")?
@@ -66,7 +66,7 @@ test "backend label CRUD persists across state reloads" {
 }
 
 test "backend print queue processes, retries, cancels and reprints jobs" {
-    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
         let td = std.r#test.TempDir.with_prefix("dymo-jobs")?
         defer { std.r#test.TempDir.close_quiet(move td) }
         let data_dir = td.join("data")?
@@ -136,7 +136,7 @@ test "backend print queue processes, retries, cancels and reprints jobs" {
 }
 
 test "backend exposes printer status from the printer service" {
-    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
         let td = std.r#test.TempDir.with_prefix("dymo-status")?
         defer { std.r#test.TempDir.close_quiet(move td) }
         let data_dir = td.join("data")?
@@ -157,7 +157,7 @@ test "backend exposes printer status from the printer service" {
 }
 
 test "legacy JSON labels and jobs are imported once into SQLite" {
-    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
         let td = std.r#test.TempDir.with_prefix("dymo-legacy")?
         defer { std.r#test.TempDir.close_quiet(move td) }
         let data_dir = td.join("data")?

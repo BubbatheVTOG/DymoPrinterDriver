@@ -63,6 +63,29 @@ pub enum Error {
     DeviceOpen { stage: str }
 }
 
+pub fn UsbError.message(e: UsbError) -> str {
+    match e {
+        .Timeout => "USB transfer timed out",
+        .Stall => "USB endpoint stalled",
+        .Disconnected => "USB device disconnected",
+        .Io => "USB I/O error",
+    }
+}
+
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .Malformed { part, got, want } => "malformed $part response: got $got bytes, expected $want",
+        .Timeout { want, got } => "timed out waiting for $want bytes (received $got)",
+        .Locked => "printer lock is held by another host",
+        .LockFailed => "could not acquire printer lock after 3 attempts",
+        .Rejected { print_status } => "printer rejected job with status $print_status",
+        .Stuck { print_status } => "printer stuck in status $print_status after retries",
+        .Transport { reason } => "USB transport failure: ${reason.message()}",
+        .DeviceNotFound => "no DYMO LabelWriter 5-series device found (USB 0922:0028/0029/002a)",
+        .DeviceOpen { stage } => "could not open DYMO printer during $stage",
+    }
+}
+
 pub fn head_dots_for_pid(pid: u16) -> u32 {
     if pid == PID_LW5XL { DOTS_LW5XL } else { DOTS_LW550 }
 }
