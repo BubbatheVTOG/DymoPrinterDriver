@@ -1,6 +1,6 @@
 namespace dymo
 
-test "demo text render fills the canvas and centers inside the media width" {
+test "demo text render fills the canvas rotated along the label length" {
     let head_dots: u64 = 672
     let feed_dots: u64 = 1003
     let media_w: u64 = 330
@@ -22,16 +22,15 @@ test "demo text render fills the canvas and centers inside the media width" {
             }
         }
     }
-    // 11 glyph cells at scale 4: text width 11*6*4-4 = 260, height 28.
-    let expected_ox: u64 = (media_w - 260) / 2
-    let expected_oy: u64 = (feed_dots - 28) / 2
+    // 11 cells at scale 14: 98 dots across the head, 910 dots along the feed.
+    let expected_ox: u64 = (media_w - 98) / 2
+    let expected_oy: u64 = (feed_dots - 910) / 2
     assert dark_count > 0
     assert dark_x_min >= expected_ox
-    assert dark_x_max < expected_ox + 260
+    assert dark_x_max < expected_ox + 98
     assert dark_y_min >= expected_oy
-    assert dark_y_max < expected_oy + 28
-    assert dark_x_max - dark_x_min > 200
-    assert dark_y_max - dark_y_min > 20
+    assert dark_y_max < expected_oy + 910
+    assert dark_y_max - dark_y_min > dark_x_max - dark_x_min
 }
 
 test "demo raster encodes to the printer line layout" {

@@ -87,8 +87,10 @@ blood run -- status
 blood run -- print "HELLO"
 ```
 
-The demo uses a built-in 5x7 font and prints a centered label through the
-driver. `status` prints the print engine fields and firmware version.
+The demo uses a built-in 5x7 font, rotated 90 degrees clockwise so text reads
+along the label length inside the 28 mm media width, and prints a centered
+label through the driver. `status` prints the print engine fields and firmware
+version.
 
 Media defaults match the DYMO Address Label 30252 (28 mm x 89 mm): 28 mm media
 width centered at the left edge of the 57 mm print head, 85 mm feed length.
