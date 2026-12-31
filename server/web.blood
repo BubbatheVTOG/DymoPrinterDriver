@@ -182,7 +182,25 @@ priv fn delete_job_resp(id: u64) -> http.Response needs { Backend } {
     }
 }
 
-pub layer WebApp(move web_dir: str): http.App needs { Backend, std.sys.Fs, std.Log } {
+priv fn is_mutating_method(m: http.Method) -> bool {
+    match m {
+        .Post | .Put | .Patch | .Delete => true,
+        .Get | .Head | .Options | .Trace | .Connect | .Query => false,
+    }
+}
+
+priv fn origin_matches_host(origin: str, host: str) -> bool {
+    let rest: str = if origin.starts_with("http://") {
+        origin[7..].clone()
+    } else if origin.starts_with("https://") {
+        origin[8..].clone()
+    } else {
+        origin.clone()
+    }
+    std.text.eq_ignore_ascii_case(rest, host.trim())
+}
+
+pub layer WebApp(move web_dir: str, move api_token: str): http.App needs { Backend, std.sys.Fs, std.Log } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/", 0)?
         b.add(http.Method.Get, "/app.js", 1)?
@@ -207,9 +225,38 @@ pub layer WebApp(move web_dir: str): http.App needs { Backend, std.sys.Fs, std.L
 
     fn handle(mut req: http.Request) -> http.Response {
         let started = std.perf.now_ns()
-        let method = method_name(http.Request.method(req))
+        let http_method = http.Request.method(req)
+        let method = method_name(http_method)
         let path: str = std.text.from_utf8_lossy(http.Request.path(req))
+        let is_api = path.starts_with("/api/")
+        if is_api && api_token.len() > 0 {
+            let expected = "Bearer ${api_token}"
+            let supplied = http.Request.header(req, "Authorization") ?? ""
+            if supplied != expected {
+                let response = error_response(401, "missing or invalid Authorization bearer token").with_header("WWW-Authenticate", "Bearer")
+                log_http_request(method, path, response.status, (std.perf.now_ns() - started) / 1_000_000)
+                return response
+            }
+        }
+        if is_mutating_method(http_method) {
+            let origin_opt = http.Request.header(req, "Origin")
+            if origin_opt is .Some(origin) {
+                let host_opt = http.Request.header(req, "Host")
+                let allowed = match host_opt {
+                    .Some(host) => origin_matches_host(origin, host),
+                    .None => false,
+                }
+                if !allowed {
+                    let response = error_response(403, "cross-origin request rejected")
+                    log_http_request(method, path, response.status, (std.perf.now_ns() - started) / 1_000_000)
+                    return response
+                }
+            }
+        }
         let response = dispatch(web_dir, mut req)
+        if is_api {
+            response = response.with_header("Cache-Control", "no-store")
+        }
         let duration_ms = (std.perf.now_ns() - started) / 1_000_000
         log_http_request(method, path, response.status, duration_ms)
         response

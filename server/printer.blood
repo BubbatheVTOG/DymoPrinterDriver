@@ -32,6 +32,13 @@ pub enum PrintError {
     PrintFailed { message: str }
 }
 
+pub fn PrintError.is_retryable(e: PrintError) -> bool {
+    match e {
+        .NoDevice | .OpenFailed => true,
+        .RasterFailed { .. } | .PrintFailed { .. } => false,
+    }
+}
+
 pub fn PrintError.describe(e: PrintError) -> str {
     match e {
         .NoDevice => "No DYMO 5-series printer found"
@@ -196,6 +203,7 @@ pub struct MockPrinterState {
     pub prints: Vec<Vec<u8>>
     pub copies_log: Vec<u32>
     pub fail_message: Option<str>
+    pub no_device: bool
 }
 
 pub fn MockPrinterState.new() -> MockPrinterState {
@@ -224,6 +232,7 @@ pub fn MockPrinterState.new() -> MockPrinterState {
         prints: [],
         copies_log: [],
         fail_message: .None,
+        no_device: false,
     }
 }
 
@@ -233,6 +242,10 @@ pub fn MockPrinterState.set_status(mut state: MockPrinterState, status: PrinterS
 
 pub fn MockPrinterState.set_fail(mut state: MockPrinterState, message: Option<str>) {
     state.fail_message = message.clone()
+}
+
+pub fn MockPrinterState.set_no_device(mut state: MockPrinterState, value: bool) {
+    state.no_device = value
 }
 
 pub fn MockPrinterState.print_count(state: MockPrinterState) -> u64 {
@@ -253,6 +266,8 @@ pub layer Printer.Mock(move state: std.sync.Shared<std.sync.Mutex<MockPrinterSta
     }
 
     fn print_png(png: [u8], copies: u32, media_w: u64, feed_len: u64) -> () fails { PrintError } {
+        let offline = state.with_mutex { s => s.no_device }
+        if offline { fail PrintError.NoDevice }
         let failure = state.with_mutex { s => {
             let msg: str = ""
             if s.fail_message is .Some(message) { msg = message.clone() }

@@ -36,8 +36,12 @@ scripted mock that records every write and replays read outcomes, asserting the
 exact LW5 frames over the wire.
 
 The server uses Blood's `pkg/http`, `pkg/sql.sqlite` (pure-Blood SQLite),
-`pkg/image` and the driver. It binds `0.0.0.0:8080` by default and serves the
-static web app and JSON API.
+`pkg/image` and the driver. It binds `127.0.0.1:8080` by default and serves the
+static web app and JSON API. Exposing it on the LAN requires both
+`DYMO_BIND=any` and a non-empty `DYMO_API_TOKEN`; API calls then need
+`Authorization: Bearer <token>` (the browser app prompts once and stores the
+token locally). State-changing requests with a cross-origin `Origin` header are
+rejected with 403, and API responses send `Cache-Control: no-store`.
 
 ## Requirements
 
@@ -74,6 +78,8 @@ Environment variables:
 | `DYMO_DATA_DIR` | `data` | SQLite database directory (`dymo.db`) |
 | `DYMO_WEB_DIR` | `web` | Static web app directory |
 | `DYMO_LOG_LEVEL` | `info` | Set to `debug` for USB/printer probe and successful I/O logs |
+| `DYMO_BIND` | `127.0.0.1` | Listen interface: `127.0.0.1`/`localhost` (default) or `any`/`0.0.0.0` (LAN, requires token) |
+| `DYMO_API_TOKEN` | empty | Bearer token required for `/api/*` when set; mandatory when binding non-loopback |
 
 ### Driver demo CLI
 
@@ -101,8 +107,12 @@ blood run dymo.main -- print "HELLO"
   server validates its dimensions against the job geometry.
 - **Saved labels** — save, reopen, delete, and quick-print saved designs.
 - **Print queue** — submit current design with 1–50 copies; monitor queued/
-  printed/failed/canceled jobs with previews; cancel queued jobs, retry failed/
-  canceled jobs, reprint completed jobs, delete history entries.
+  printing/printed/failed/canceled jobs with previews and per-copy progress;
+  cancel queued jobs, retry failed/canceled jobs (resuming only unprinted
+  copies), reprint completed jobs, delete history entries. Each 200 ms tick
+  prints at most one copy so HTTP stays responsive; offline printers leave jobs
+  pending and resume automatically when the printer returns, and restart
+  recovery resumes interrupted jobs from their persisted `copies_done`.
 - **Printer dashboard** — live state, product, head dots, media SKU, labels
   remaining, print status, density, bay status and head voltage. When the
   printer is offline or asleep, the last known state from SQLite is shown with
@@ -132,8 +142,8 @@ and JSON/base64 parse errors with byte offset. The repo includes a project skill
 SQLite (`sql.sqlite`) stores state in `data/dymo.db`:
 
 - `labels` — name, dimensions, raw design JSON, updated timestamp.
-- `jobs` — requests, status/error, timestamps, geometry, PNG blob for preview
-  and reprint.
+- `jobs` — requests, status/error, timestamps, geometry, `copies_done` progress,
+  PNG blob for preview and reprint.
 - `printer_state` — latest printer status snapshot, updated whenever a status
   query or print job runs.
 - `settings` — migration bookkeeping.

@@ -73,7 +73,10 @@ pub fn acquire_lock() -> Status needs { Usb, std.sys.Clock } fails { Error } {
     for _ in 0..3 {
         if status_or_none(1, STATUS_TIMEOUT_MS) is .Some(info) {
             if info.print_status == 5 { fail Error.Locked }
-            if info.print_status <= 3 { return info }
+            if info.print_status == 2 || info.print_status == 3 {
+                fail Error.Rejected { print_status: info.print_status }
+            }
+            if info.print_status <= 1 { return info }
             sleep_ms(300)
         } else {
             sleep_ms(500)
@@ -121,12 +124,18 @@ pub fn print_label(
     job_id: u32,
     feed_tear: bool,
 ) needs { Usb, std.sys.Clock } fails { Error } {
-    let _acquired: Option<Status> = try acquire_lock()
+    let lock_result: Result<Status, Error> = try { acquire_lock()? }
+    match lock_result {
+        .Ok(_) => {},
+        .Err(Error.Locked) => fail Error.Locked,
+        .Err(Error.Rejected { print_status }) => fail Error.Rejected { print_status },
+        .Err(_) => {},
+    }
     let head_dots = Usb.head_dots()
     let head = encode_job_head(print_data, width_lines, job_id, DEFAULT_DENSITY, 0, head_dots)?
     write_wire(head)?
     let info = await_status(0, 8, 1_200)?
-    if info.print_status > 3 {
+    if info.print_status != 0 && info.print_status != 1 {
         fail Error.Rejected { print_status: info.print_status }
     }
     write_wire(encode_job_footer(feed_tear))?

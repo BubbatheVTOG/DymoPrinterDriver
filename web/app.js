@@ -43,6 +43,7 @@
     lastJobsSignature: '',
     lastPrinterSignature: '',
     toastTimer: 0,
+    busy: { save: false, print: false, quick: 0, job: '' },
   };
 
   const $ = (id) => document.getElementById(id);
@@ -143,28 +144,47 @@
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
 
-  async function api(method, path, body) {
+  async function api(method, path, body, retried = false) {
     const init = { method, headers: {} };
+    const token = window.localStorage.getItem('dymoApiToken') || '';
+    if (token) init.headers['Authorization'] = `Bearer ${token}`;
     if (body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = typeof body === 'string' ? body : JSON.stringify(body);
     }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    init.signal = controller.signal;
     let resp;
+    let text = '';
     try {
       resp = await fetch(path, init);
-    } catch {
+      text = await resp.text();
+    } catch (err) {
+      if (err && err.name === 'AbortError') throw new Error('Request timed out after 10s');
       throw new Error('Server unreachable');
+    } finally {
+      clearTimeout(timer);
+    }
+    if (resp.status === 401 && !retried) {
+      const entered = window.prompt('This server requires an access token (DYMO_API_TOKEN):');
+      if (entered && entered.trim()) {
+        window.localStorage.setItem('dymoApiToken', entered.trim());
+        return api(method, path, body, true);
+      }
+      throw new Error('Access token required');
     }
     if (!resp.ok) {
       let message = resp.statusText || 'Request failed';
-      try {
-        const data = await resp.json();
-        if (data && data.message) message = data.message;
-      } catch { /* ignore */ }
+      if (text) {
+        try {
+          const data = JSON.parse(text);
+          if (data && data.message) message = data.message;
+        } catch { /* ignore */ }
+      }
       throw new Error(message);
     }
     if (resp.status === 204) return null;
-    const text = await resp.text();
     if (!text) return null;
     try { return JSON.parse(text); } catch { return text; }
   }
@@ -183,16 +203,19 @@
     const d = raw && typeof raw === 'object' ? raw : {};
     const out = blankDesign();
     out.name = typeof d.name === 'string' && d.name.trim() ? d.name : 'Untitled Label';
-    out.width_mm = Number.isFinite(Number(d.width_mm)) ? Number(d.width_mm) : 27;
-    out.length_mm = Number.isFinite(Number(d.length_mm)) ? Number(d.length_mm) : 87;
+    const w = Number(d.width_mm);
+    const l = Number(d.length_mm);
+    out.width_mm = Number.isFinite(w) ? clamp(w, 5, 56) : 27;
+    out.length_mm = Number.isFinite(l) ? clamp(l, 10, 200) : 87;
     out.elements = Array.isArray(d.elements) ? d.elements.filter(Boolean).map(normalizeElement) : [];
     return out;
   }
 
   function normalizeElement(el) {
-    const e = { ...el };
-    if (!e.id) e.id = uid();
-    e.type = e.type || 'rect';
+    const e = el && typeof el === 'object' ? { ...el } : {};
+    e.id = e.id == null || e.id === '' ? uid() : String(e.id);
+    const allowed = ['text', 'rect', 'ellipse', 'line', 'image', 'qr'];
+    if (typeof e.type !== 'string' || !allowed.includes(e.type)) e.type = 'rect';
     if (e.type === 'text') {
       e.text = typeof e.text === 'string' ? e.text : 'Text';
       e.fontFamily = e.fontFamily || 'sans-serif';
@@ -216,8 +239,8 @@
     } else if (e.type === 'image') {
       e.x = Number(e.x) || 0; e.y = Number(e.y) || 0;
       e.w = Number(e.w) || 180; e.h = Number(e.h) || 120;
-      e.data = typeof e.data === 'string' ? e.data : '';
-      e.name = e.name || 'Image';
+      e.data = typeof e.data === 'string' && /^data:image\//i.test(e.data) ? e.data : '';
+      e.name = typeof e.name === 'string' && e.name ? e.name : 'Image';
     } else {
       e.x = Number(e.x) || 0; e.y = Number(e.y) || 0;
       e.w = Number(e.w) || 160; e.h = Number(e.h) || 90;
@@ -239,6 +262,7 @@
     state.redo = [];
     state.dirty = true;
     updateToolbar();
+    updateDirtyIndicator();
   }
 
   function beginFieldEdit() {
@@ -323,8 +347,12 @@
       state.qrCache.set(key, entry);
     }
     c.save();
+    const whiteX = Math.round(el.x);
+    const whiteY = Math.round(el.y);
+    const whiteW = Math.max(1, Math.round(el.w));
+    const whiteH = Math.max(1, Math.round(el.h));
     c.fillStyle = '#fff';
-    c.fillRect(el.x, el.y, el.w, el.h);
+    c.fillRect(whiteX, whiteY, whiteW, whiteH);
     if (!entry.ok) {
       c.strokeStyle = '#dc2626';
       c.lineWidth = 4;
@@ -348,10 +376,14 @@
     const n = entry.size;
     const quiet = 4;
     const total = n + quiet * 2;
-    const moduleSize = Math.max(1, Math.floor(Math.min(el.w, el.h) / total));
+    const boxX = Math.round(el.x);
+    const boxY = Math.round(el.y);
+    const boxW = Math.max(1, Math.round(el.w));
+    const boxH = Math.max(1, Math.round(el.h));
+    const moduleSize = Math.max(1, Math.floor(Math.min(boxW, boxH) / total));
     const sizePx = moduleSize * total;
-    const ox = el.x + (el.w - sizePx) / 2 + quiet * moduleSize;
-    const oy = el.y + (el.h - sizePx) / 2 + quiet * moduleSize;
+    const ox = Math.round(boxX + (boxW - sizePx) / 2) + quiet * moduleSize;
+    const oy = Math.round(boxY + (boxH - sizePx) / 2) + quiet * moduleSize;
     c.fillStyle = '#000';
     const mods = entry.modules;
     for (let y = 0; y < n; y++) {
@@ -369,30 +401,86 @@
       img = new Image();
       img.decoding = 'async';
       img.onload = () => { drawEditor(); };
+      img.onerror = () => { drawEditor(); };
       img.src = src;
       state.imageCache.set(src, img);
     }
     return img;
   }
 
-  async function waitForImages(design) {
-    const srcs = [];
-    for (const el of design.elements) if (el.type === 'image' && el.data) srcs.push(el.data);
-    await Promise.all(srcs.map((src) => new Promise((resolve) => {
+  function waitForImage(src, timeoutMs = 5000) {
+    return new Promise((resolve, reject) => {
+      if (!src || !/^data:image\//i.test(src)) {
+        reject(new Error('Image is missing or not an embedded image'));
+        return;
+      }
       let img = state.imageCache.get(src);
-      if (img && img.complete && img.naturalWidth > 0) { resolve(); return; }
       if (!img) {
         img = new Image();
         img.decoding = 'async';
-        img.onload = () => { drawEditor(); resolve(); };
-        img.onerror = () => resolve();
+        img.onload = () => drawEditor();
         img.src = src;
         state.imageCache.set(src, img);
-      } else {
-        img.addEventListener('load', resolve, { once: true });
-        img.addEventListener('error', resolve, { once: true });
       }
-    })));
+      if (img.complete) {
+        if (img.naturalWidth > 0) resolve(img);
+        else reject(new Error('Image could not be decoded'));
+        return;
+      }
+      let settled = false;
+      const finish = (ok, err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        img.removeEventListener('load', onLoad);
+        img.removeEventListener('error', onError);
+        if (ok) resolve(img); else reject(err || new Error('Image could not be decoded'));
+      };
+      const onLoad = () => finish(img.naturalWidth > 0);
+      const onError = () => finish(false);
+      const timer = setTimeout(() => finish(false, new Error('Image load timed out')), timeoutMs);
+      img.addEventListener('load', onLoad, { once: true });
+      img.addEventListener('error', onError, { once: true });
+    });
+  }
+
+  async function validateDesignForPrint(design) {
+    for (const el of design.elements) {
+      if (el.type === 'qr') {
+        const payload = qrPayload(el);
+        try {
+          window.QRCodeGen.encode(payload, el.ecl || 'M');
+        } catch (err) {
+          throw new Error(`QR code cannot encode its message: ${err && err.message ? err.message : 'too long'}. Shorten the text or lower error correction.`);
+        }
+      } else if (el.type === 'image') {
+        if (!el.data) throw new Error(`Image "${el.name || 'Image'}" is missing`);
+        try {
+          await waitForImage(el.data);
+        } catch (err) {
+          throw new Error(`Image "${el.name || 'Image'}" failed to load: ${err.message}`);
+        }
+      }
+    }
+  }
+
+  function getQrInfo(el) {
+    const payload = qrPayload(el);
+    try {
+      const enc = window.QRCodeGen.encode(payload, el.ecl || 'M');
+      const total = enc.size + 8;
+      const modulePx = Math.max(1, Math.floor(Math.min(el.w, el.h) / total));
+      const moduleMm = (modulePx / PX_PER_MM).toFixed(2);
+      let text = `${enc.size}×${enc.size} modules · v${enc.version} ${enc.ecl} · ${modulePx} px/module (${moduleMm} mm)`;
+      let bad = false;
+      if (modulePx < 4) {
+        bad = true;
+        text += ' — below 4 px/module (~0.34 mm); increase size or shorten the message for reliable scanning';
+      }
+      return { payload, text, bad };
+    } catch (err) {
+      return { payload, text: err && err.message ? err.message : 'QR encoding failed', bad: true };
+    }
   }
 
   // ---- Canvas renderer ------------------------------------------------------
@@ -621,7 +709,7 @@
         qrType: 'text', data: 'https://example.com', ecl: 'M', fields: {},
       });
     } else if (type === 'image') {
-      if (!state.imageTarget) openImagePicker(null, x, y);
+      openImagePicker(null, x, y);
       return;
     } else {
       return;
@@ -680,6 +768,7 @@
     drawEditor();
     renderInspector();
     renderLayers();
+    updateToolbar();
   }
 
   // ---- Canvas pointer interaction ------------------------------------------
@@ -687,8 +776,8 @@
   function eventPoint(ev) {
     const rect = canvas.getBoundingClientRect();
     return {
-      x: (ev.clientX - rect.left) * (canvas.width / Math.max(1, rect.width)),
-      y: (ev.clientY - rect.top) * (canvas.height / Math.max(1, rect.height)),
+      x: Math.round((ev.clientX - rect.left) * (canvas.width / Math.max(1, rect.width))),
+      y: Math.round((ev.clientY - rect.top) * (canvas.height / Math.max(1, rect.height))),
     };
   }
 
@@ -745,6 +834,7 @@
 
   function onPointerDown(ev) {
     if (ev.button !== 0) return;
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     ev.preventDefault();
     try { canvas.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
     const p = eventPoint(ev);
@@ -767,6 +857,7 @@
         state.selectedId = hit.id;
         renderInspector();
         renderLayers();
+        updateToolbar();
       }
       state.before = snapshotDesign();
       state.activeDrag = {
@@ -780,6 +871,7 @@
       drawEditor();
       renderInspector();
       renderLayers();
+      updateToolbar();
     }
   }
 
@@ -800,6 +892,7 @@
     const minSize = 10;
     if (w < minSize) { if (h.includes('w')) x -= (minSize - w); w = minSize; }
     if (hh < minSize) { if (h.includes('n')) y -= (minSize - hh); hh = minSize; }
+    x = Math.round(x); y = Math.round(y); w = Math.round(w); hh = Math.round(hh);
 
     if (o.type === 'text') {
       const scale = (h.includes('n') || h.includes('s')) ? hh / Math.max(1, b.h) : w / Math.max(1, b.w);
@@ -809,10 +902,10 @@
     } else if (o.type === 'line') {
       const sx = b.w > 1 ? w / b.w : 1;
       const sy = b.h > 1 ? hh / b.h : 1;
-      el.x1 = x + (o.x1 - b.x) * sx;
-      el.x2 = x + (o.x2 - b.x) * sx;
-      el.y1 = y + (o.y1 - b.y) * sy;
-      el.y2 = y + (o.y2 - b.y) * sy;
+      el.x1 = Math.round(x + (o.x1 - b.x) * sx);
+      el.x2 = Math.round(x + (o.x2 - b.x) * sx);
+      el.y1 = Math.round(y + (o.y1 - b.y) * sy);
+      el.y2 = Math.round(y + (o.y2 - b.y) * sy);
     } else if (o.type === 'qr') {
       const side = Math.max(minSize, Math.max(w, hh));
       el.w = side;
@@ -837,13 +930,13 @@
       const dx = p.x - drag.startX;
       const dy = p.y - drag.startY;
       if (el.type === 'line') {
-        el.x1 = drag.orig.x1 + dx; el.x2 = drag.orig.x2 + dx;
-        el.y1 = drag.orig.y1 + dy; el.y2 = drag.orig.y2 + dy;
+        el.x1 = Math.round(drag.orig.x1 + dx); el.x2 = Math.round(drag.orig.x2 + dx);
+        el.y1 = Math.round(drag.orig.y1 + dy); el.y2 = Math.round(drag.orig.y2 + dy);
       } else {
         const b = elementBounds(drag.orig);
         const pos = clampBounds(drag.orig.x + dx, drag.orig.y + dy, b.w, b.h);
-        el.x = pos.x;
-        el.y = pos.y;
+        el.x = Math.round(pos.x);
+        el.y = Math.round(pos.y);
       }
     } else {
       applyResize(el, drag, p);
@@ -920,19 +1013,19 @@
       nodes.push(fieldComponent('Content type', 'qrType', el.qrType, { type: 'select', options: types }));
       const f = el.fields || {};
       if (el.qrType === 'wifi') {
-        nodes.push(fieldComponent('SSID', 'fields.ssid', f.ssid || ''));
-        nodes.push(fieldComponent('Password', 'fields.password', f.password || ''));
+        nodes.push(fieldComponent('SSID', 'fields.ssid', f.ssid || '', { type: 'text' }));
+        nodes.push(fieldComponent('Password', 'fields.password', f.password || '', { type: 'password' }));
         nodes.push(fieldComponent('Security', 'fields.security', f.security || 'WPA', { type: 'select', options: [['WPA', 'WPA/WPA2'], ['WEP', 'WEP'], ['nopass', 'None']] }));
         nodes.push(fieldComponent('Hidden network', 'fields.hidden', !!f.hidden, { type: 'checkbox' }));
       } else if (el.qrType === 'contact') {
-        nodes.push(fieldComponent('Name', 'fields.name', f.name || ''));
-        nodes.push(fieldComponent('Organisation', 'fields.org', f.org || ''));
-        nodes.push(fieldComponent('Job title', 'fields.title', f.title || ''));
-        nodes.push(fieldComponent('Phone', 'fields.phone', f.phone || ''));
-        nodes.push(fieldComponent('Email', 'fields.email', f.email || ''));
+        nodes.push(fieldComponent('Name', 'fields.name', f.name || '', { type: 'text' }));
+        nodes.push(fieldComponent('Organisation', 'fields.org', f.org || '', { type: 'text' }));
+        nodes.push(fieldComponent('Job title', 'fields.title', f.title || '', { type: 'text' }));
+        nodes.push(fieldComponent('Phone', 'fields.phone', f.phone || '', { type: 'text' }));
+        nodes.push(fieldComponent('Email', 'fields.email', f.email || '', { type: 'text' }));
       } else if (el.qrType === 'email') {
-        nodes.push(fieldComponent('To', 'fields.to', f.to || ''));
-        nodes.push(fieldComponent('Subject', 'fields.subject', f.subject || ''));
+        nodes.push(fieldComponent('To', 'fields.to', f.to || '', { type: 'text' }));
+        nodes.push(fieldComponent('Subject', 'fields.subject', f.subject || '', { type: 'text' }));
         nodes.push(fieldComponent('Body', 'fields.body', f.body || '', { type: 'textarea', rows: 2 }));
       } else {
         nodes.push(fieldComponent('Text / URL', 'data', el.data, { type: 'textarea', rows: 2 }));
@@ -945,29 +1038,13 @@
         fieldComponent('X', 'x', el.x, { step: 1 }),
         fieldComponent('Y', 'y', el.y, { step: 1 }),
       ]));
-      const payload = qrPayload(el);
+      const qrInfo = getQrInfo(el);
       nodes.push(h('div', { class: 'field' },
         h('span', {}, 'Encoded payload'),
-        h('div', { class: 'glyph-preview' }, payload || '(empty)')));
-      let infoText = '';
-      let infoBad = false;
-      try {
-        const enc = window.QRCodeGen.encode(payload || ' ', el.ecl || 'M');
-        const total = enc.size + 8;
-        const modulePx = Math.max(1, Math.floor(Math.min(el.w, el.h) / total));
-        const moduleMm = (modulePx / PX_PER_MM).toFixed(2);
-        infoText = `${enc.size}×${enc.size} modules · v${enc.version} ${enc.ecl} · ${modulePx} px/module (${moduleMm} mm)`;
-        if (modulePx < 4) {
-          infoBad = true;
-          infoText += ' — below 4 px/module (~0.34 mm); increase size or shorten the message for reliable scanning';
-        }
-      } catch (err) {
-        infoBad = true;
-        infoText = err && err.message ? err.message : 'QR encoding failed';
-      }
+        h('div', { class: 'glyph-preview qr-payload-preview' }, qrInfo.payload || '(empty)')));
       nodes.push(h('div', { class: 'field' },
         h('span', {}, 'QR capacity / module size'),
-        h('div', { class: infoBad ? 'glyph-preview glyph-error' : 'glyph-preview' }, infoText)));
+        h('div', { class: (qrInfo.bad ? 'glyph-preview glyph-error qr-info-preview' : 'glyph-preview qr-info-preview') }, qrInfo.text)));
     } else if (el.type === 'image') {
       nodes.push(grid('field-grid two', [
         fieldComponent('X', 'x', el.x, { step: 1 }),
@@ -1004,19 +1081,31 @@
         }
         return input.value;
       };
+      const updateQrPreview = () => {
+        if (el.type !== 'qr') return;
+        const info = getQrInfo(el);
+        const payloadEl = panel.querySelector('.qr-payload-preview');
+        if (payloadEl) payloadEl.textContent = info.payload || '(empty)';
+        const infoEl = panel.querySelector('.qr-info-preview');
+        if (infoEl) {
+          infoEl.textContent = info.text;
+          infoEl.classList.toggle('glyph-error', info.bad);
+        }
+      };
       if (input.type === 'checkbox' || input.tagName === 'SELECT') {
         input.addEventListener('change', () => {
           beginFieldEdit();
           applyProperty(el, prop, read());
           commitFieldEdit();
+          drawEditor();
+          updateLayerListNames();
+          renderLayers();
+          updateToolbar();
+          updateDirtyIndicator();
           if (prop === 'qrType') {
-            drawEditor();
             renderInspector();
-            renderLayers();
-          } else {
-            drawEditor();
-            renderInspector();
-            renderLayers();
+          } else if (el.type === 'qr') {
+            updateQrPreview();
           }
         });
       } else {
@@ -1025,20 +1114,13 @@
           if (state.fieldBefore == null) beginFieldEdit();
           applyProperty(el, prop, read());
           drawEditor();
-          if (prop === 'text' || prop === 'data' || prop.startsWith('fields.')) {
-            const preview = panel.querySelector('.glyph-preview');
-            if (preview) {
-              const p = qrPayload(el);
-              preview.textContent = p || '(empty)';
-              preview.classList.remove('glyph-error');
-            }
-          }
           updateLayerListNames();
+          updateQrPreview();
         });
         input.addEventListener('change', () => {
           commitFieldEdit();
-          renderInspector();
           renderLayers();
+          updateDirtyIndicator();
         });
         input.addEventListener('blur', () => { commitFieldEdit(); });
       }
@@ -1070,13 +1152,20 @@
       el.fields[key] = value;
       return;
     }
+    const intProps = ['x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'fontSize', 'strokeWidth', 'radius'];
+    if (intProps.includes(prop)) {
+      value = Math.round(Number(value));
+      if (!Number.isFinite(value)) value = 0;
+    }
     if (prop === 'w' && el.type === 'qr') {
-      el.w = Math.max(20, Number(value) || 20);
+      el.w = clamp(value || 20, 20, 1200);
       el.h = el.w;
       return;
     }
-    if (prop === 'fontSize') value = clamp(Number(value) || 8, 8, 400);
-    if (prop === 'strokeWidth') value = clamp(Number(value) || 0, 0, 100);
+    if (prop === 'fontSize') value = clamp(value || 8, 8, 400);
+    if (prop === 'strokeWidth') value = clamp(value || 0, 0, 100);
+    if (prop === 'radius') value = clamp(value || 0, 0, 500);
+    if (prop === 'w' || prop === 'h') value = Math.max(4, value);
     el[prop] = value;
   }
 
@@ -1169,6 +1258,9 @@
   }
 
   async function saveLabel() {
+    if (state.busy.save) return;
+    state.busy.save = true;
+    $('btn-save').disabled = true;
     const name = labelNameInput.value.trim() || 'Untitled Label';
     labelNameInput.value = name;
     state.design.name = name;
@@ -1187,10 +1279,14 @@
       toast('Label saved', 'success');
     } catch (err) {
       toast('Save failed: ' + err.message, 'error');
+    } finally {
+      state.busy.save = false;
+      $('btn-save').disabled = false;
     }
   }
 
   async function loadLabel(id) {
+    if (state.dirty && !window.confirm('Discard unsaved changes and load this label?')) return;
     try {
       const raw = await api('GET', `/api/labels/${id}`);
       const design = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -1206,7 +1302,8 @@
     }
   }
 
-  function newLabel() {
+  function newLabel(force = false) {
+    if (!force && state.dirty && !window.confirm('Discard unsaved changes and start a new label?')) return;
     state.labelId = null;
     state.undo = [];
     state.redo = [];
@@ -1222,7 +1319,7 @@
     if (!window.confirm(`Delete saved label "${meta.name}"?`)) return;
     try {
       await api('DELETE', `/api/labels/${id}`);
-      if (state.labelId === id) newLabel();
+      if (state.labelId === id) newLabel(true);
       await loadLabels();
       toast('Label deleted');
     } catch (err) {
@@ -1231,6 +1328,8 @@
   }
 
   async function quickPrintLabel(id) {
+    if (state.busy.quick === id) return;
+    state.busy.quick = id;
     try {
       const raw = await api('GET', `/api/labels/${id}`);
       const design = sanitizeDesign(typeof raw === 'string' ? JSON.parse(raw) : raw);
@@ -1238,13 +1337,15 @@
       await submitPrint(design.name || 'Saved label', id, 1, design, b64);
     } catch (err) {
       toast('Print failed: ' + err.message, 'error');
+    } finally {
+      state.busy.quick = 0;
     }
   }
 
   // ---- Printing -------------------------------------------------------------
 
   async function exportPngBase64(design) {
-    await waitForImages(design);
+    await validateDesignForPrint(design);
     const off = document.createElement('canvas');
     renderDesignToCanvas(off, design, false);
     const url = off.toDataURL('image/png');
@@ -1267,15 +1368,25 @@
   }
 
   async function printCurrent() {
+    if (state.busy.print) return;
+    state.busy.print = true;
+    $('btn-print').disabled = true;
     const copies = clamp(parseInt($('copies').value, 10) || 1, 1, 50);
     $('copies').value = String(copies);
     const name = labelNameInput.value.trim() || 'Untitled Label';
     state.design.name = name;
     try {
-      const b64 = await exportPngBase64(state.design);
-      await submitPrint(name, state.labelId, copies, state.design, b64);
+      const snapshot = JSON.parse(JSON.stringify(state.design));
+      snapshot.name = name;
+      snapshot.width_mm = Number(snapshot.width_mm);
+      snapshot.length_mm = Number(snapshot.length_mm);
+      const b64 = await exportPngBase64(snapshot);
+      await submitPrint(name, state.labelId, copies, snapshot, b64);
     } catch (err) {
       toast('Print failed: ' + err.message, 'error');
+    } finally {
+      state.busy.print = false;
+      $('btn-print').disabled = false;
     }
   }
 
@@ -1321,7 +1432,7 @@
           ]),
           h('div', { class: 'job-meta' }, [
             h('span', {}, `${fmtNumber(j.length_mm)} × ${fmtNumber(j.width_mm)} mm`),
-            h('span', {}, `${j.copies} ${j.copies === 1 ? 'copy' : 'copies'}`),
+            h('span', {}, (j.copies_done > 0 && j.copies_done < j.copies) ? `${j.copies_done}/${j.copies} copies printed` : `${j.copies} ${j.copies === 1 ? 'copy' : 'copies'}`),
             h('span', {}, fmtTime(j.created_ms)),
           ]),
           j.error ? h('div', { class: 'job-error' }, j.error) : null,
@@ -1337,7 +1448,7 @@
     } catch {
       return;
     }
-    const sig = JSON.stringify(state.printer);
+    const sig = JSON.stringify({ ...state.printer, last_checked_ms: 0 });
     if (sig === state.lastPrinterSignature) return;
     state.lastPrinterSignature = sig;
     renderPrinter();
@@ -1345,19 +1456,24 @@
 
   function printerClass(p) {
     if (!p || !p.connected) return 'offline';
-    if (!p.responsive || p.print_status === 4) return 'standby';
+    if (!p.responsive || p.print_status === 4 || p.print_status === 5) return 'standby';
     if (p.print_status === 2 || p.print_status === 3) return 'offline';
-    return 'online';
+    if (p.print_status === 0 || p.print_status === 1) return 'online';
+    return 'standby';
   }
 
   function printerLabel(p) {
     if (!p || !p.connected) return 'Printer offline';
     if (!p.responsive) return 'Not answering';
-    if (p.print_status === 4) return 'Waking…';
-    if (p.print_status === 1) return 'Printing';
-    if (p.print_status === 2) return 'Error';
-    if (p.print_status === 3) return 'Cancel';
-    return 'Ready';
+    switch (p.print_status) {
+      case 0: return 'Ready';
+      case 1: return 'Printing';
+      case 2: return 'Error';
+      case 3: return 'Canceled';
+      case 4: return 'Waking…';
+      case 5: return 'Busy (other host)';
+      default: return `Unknown status ${p.print_status}`;
+    }
   }
 
   function renderPrinter() {
@@ -1407,6 +1523,9 @@
   }
 
   async function handleJobAction(action, id) {
+    const busyKey = `${action}:${id}`;
+    if (state.busy.job === busyKey) return;
+    state.busy.job = busyKey;
     try {
       if (action === 'cancel') {
         await api('POST', `/api/jobs/${id}/cancel`);
@@ -1425,6 +1544,8 @@
       await refreshStatus();
     } catch (err) {
       toast(err.message, 'error');
+    } finally {
+      state.busy.job = '';
     }
   }
 
@@ -1460,7 +1581,6 @@
         const c = off.getContext('2d');
         c.drawImage(img, 0, 0, w, h);
         const data = off.toDataURL('image/png');
-        state.imageCache.set(data, null);
         if (targetId) {
           const el = state.design.elements.find((e) => e.id === targetId);
           if (el) {
@@ -1575,7 +1695,8 @@
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
         ev.preventDefault();
-        if (!typing) saveLabel();
+        if (typing && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        saveLabel();
         return;
       }
       if (typing) return;
@@ -1672,11 +1793,14 @@
         setSize(p.width_mm, p.length_mm);
       }
     });
+    labelNameInput.addEventListener('focus', beginFieldEdit);
     labelNameInput.addEventListener('input', () => {
       state.design.name = labelNameInput.value;
       state.dirty = true;
       updateDirtyIndicator();
     });
+    labelNameInput.addEventListener('change', () => { commitFieldEdit(); });
+    labelNameInput.addEventListener('blur', () => { commitFieldEdit(); });
 
     $('label-list').addEventListener('click', (ev) => {
       const del = ev.target.closest('[data-label-delete]');
@@ -1704,6 +1828,17 @@
       const target = state.imageTarget || { id: null, x: null, y: null };
       state.imageTarget = null;
       if (file) loadImageFromFile(file, target.id, target.x, target.y);
+    });
+    $('image-input').addEventListener('cancel', () => { state.imageTarget = null; });
+    window.addEventListener('beforeunload', (ev) => {
+      if (state.dirty) { ev.preventDefault(); ev.returnValue = ''; }
+    });
+    window.addEventListener('dragover', (ev) => { ev.preventDefault(); });
+    window.addEventListener('drop', (ev) => {
+      if (ev.target !== canvas) {
+        ev.preventDefault();
+        toast('Drop image files directly onto the label canvas', 'error');
+      }
     });
 
     document.querySelectorAll('.tab').forEach((tab) => {

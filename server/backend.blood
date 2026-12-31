@@ -20,6 +20,7 @@ pub struct JobRecord {
     pub length_mm: f64
     pub width_px: u64
     pub length_px: u64
+    pub copies_done: u32
     pub status: str
     pub created_ms: u64
     pub updated_ms: u64
@@ -94,6 +95,7 @@ priv struct JobRow {
     priv length_mm: f64,
     priv width_px: u64,
     priv length_px: u64,
+    priv copies_done: u64,
     priv status: str,
     priv created_ms: u64,
     priv updated_ms: u64,
@@ -171,14 +173,14 @@ priv fn io_fail() -> BackendError {
     BackendError.Io { message: "filesystem operation failed" }
 }
 
-priv fn legacy_file_exists(path: str) -> bool needs { std.sys.Fs } {
-    let result: Option<bool> = try { std.sys.Fs.exists(path)? }
-    result ?? false
-}
-
-priv fn legacy_read(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
-    let result: Option<Vec<u8>> = try { std.sys.Fs.read(path)? }
-    result
+priv fn legacy_read(path: str) -> Result<Option<Vec<u8>>, BackendError> needs { std.sys.Fs } {
+    try {
+        if !std.sys.Fs.exists(path)? { return .Ok(.None) }
+        let bytes = std.sys.Fs.read(path)?
+        .Ok(.Some(bytes))
+    } catch {
+        e => .Err(BackendError.Io { message: "legacy read failed for $path: $e" }),
+    }
 }
 
 // ---- SQLite helpers -----------------------------------------------------------
@@ -263,6 +265,7 @@ priv fn job_from_row(row: JobRow) -> JobRecord {
         length_mm: row.length_mm,
         width_px: row.width_px,
         length_px: row.length_px,
+        copies_done: row.copies_done.to_u32(),
         status: row.status.clone(),
         created_ms: row.created_ms,
         updated_ms: row.updated_ms,
@@ -295,6 +298,7 @@ CREATE TABLE IF NOT EXISTS jobs(
     length_mm REAL NOT NULL,
     width_px INTEGER NOT NULL,
     length_px INTEGER NOT NULL,
+    copies_done INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL,
     created_ms INTEGER NOT NULL,
     updated_ms INTEGER NOT NULL,
@@ -326,86 +330,124 @@ CREATE TABLE IF NOT EXISTS printer_state(
 """
 
 priv fn migrate_legacy_labels(data_dir: str) -> u64 needs { sql.Db, std.sys.Fs, std.Log } fails { BackendError } {
-    if !legacy_file_exists(labels_index(data_dir)) { return 0 }
-    let .Some(bytes) = legacy_read(labels_index(data_dir)) else { return 0 }
-    let imported: u64 = 0
-    let parsed: Result<Vec<LegacyLabelMeta>, std.json.Bad> = try {
+    let bytes_opt = legacy_read(labels_index(data_dir))?
+    let .Some(bytes) = bytes_opt else { return 0 }
+    let parsed: Vec<LegacyLabelMeta> = try {
         std.json.decode_bytes<Vec<LegacyLabelMeta>>(bytes)?
+    } catch {
+        e => fail BackendError.BadRequest { message: "invalid legacy labels.json (byte ${e.offset()})" },
     }
-    match parsed {
-        .Err(_) => return 0,
-        .Ok(index) => {
-            for meta in index {
-                if legacy_read(label_path(data_dir, meta.id)) is .Some(design_bytes) {
-                    let design = std.text.from_utf8_lossy(design_bytes)
-                    let _ = db_exec(
-                        "INSERT OR IGNORE INTO labels(id, name, width_mm, length_mm, design, updated_ms) VALUES(?, ?, ?, ?, ?, ?)",
-                        [
-                            sql.int(meta.id.to_i64()),
-                            sql.text(meta.name),
-                            sql.real(27.0),
-                            sql.real(87.0),
-                            sql.text(design),
-                            sql.int(meta.updated_ms.to_i64()),
-                        ],
-                    )?
-                    imported += 1
-                }
-            }
-        },
+    let imported: u64 = 0
+    for meta in parsed {
+        let design_opt = legacy_read(label_path(data_dir, meta.id))?
+        let .Some(design_bytes) = design_opt else {
+            fail BackendError.Io { message: "legacy label file is missing: ${label_path(data_dir, meta.id)}" }
+        }
+        let design = std.text.from_utf8_lossy(design_bytes)
+        let _ = db_exec(
+            "INSERT OR IGNORE INTO labels(id, name, width_mm, length_mm, design, updated_ms) VALUES(?, ?, ?, ?, ?, ?)",
+            [
+                sql.int(meta.id.to_i64()),
+                sql.text(meta.name),
+                sql.real(27.0),
+                sql.real(87.0),
+                sql.text(design),
+                sql.int(meta.updated_ms.to_i64()),
+            ],
+        )?
+        imported += 1
     }
     imported
 }
 
 priv fn migrate_legacy_jobs(data_dir: str) -> u64 needs { sql.Db, std.sys.Fs, std.Log } fails { BackendError } {
-    if !legacy_file_exists(jobs_index(data_dir)) { return 0 }
-    let .Some(bytes) = legacy_read(jobs_index(data_dir)) else { return 0 }
-    let imported: u64 = 0
-    let parsed: Result<Vec<LegacyJobRecord>, std.json.Bad> = try {
+    let bytes_opt = legacy_read(jobs_index(data_dir))?
+    let .Some(bytes) = bytes_opt else { return 0 }
+    let parsed: Vec<LegacyJobRecord> = try {
         std.json.decode_bytes<Vec<LegacyJobRecord>>(bytes)?
+    } catch {
+        e => fail BackendError.BadRequest { message: "invalid legacy jobs.json (byte ${e.offset()})" },
     }
-    match parsed {
-        .Err(_) => return 0,
-        .Ok(index) => {
-            for rec in index {
-                if legacy_read(job_png_path(data_dir, rec.id)) is .Some(png) {
-                    let _ = db_exec(
-                        "INSERT OR IGNORE INTO jobs(id, name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size, png) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        [
-                            sql.int(rec.id.to_i64()),
-                            sql.text(rec.name),
-                            sql.int(rec.label_id.to_i64()),
-                            sql.int(rec.copies.to_i64()),
-                            sql.real(27.0),
-                            sql.real(87.0),
-                            sql.int(318),
-                            sql.int(1027),
-                            sql.text(rec.status),
-                            sql.int(rec.created_ms.to_i64()),
-                            sql.int(rec.updated_ms.to_i64()),
-                            sql.text(rec.error),
-                            sql.int(rec.size.to_i64()),
-                            sql.bytes(png),
-                        ],
-                    )?
-                    imported += 1
-                }
-            }
-        },
+    let imported: u64 = 0
+    for rec in parsed {
+        let png_opt = legacy_read(job_png_path(data_dir, rec.id))?
+        let .Some(png) = png_opt else {
+            fail BackendError.Io { message: "legacy job image is missing: ${job_png_path(data_dir, rec.id)}" }
+        }
+        let img = try { image.decode(png, image.Caps.default())? } catch {
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+                fail BackendError.BadRequest { message: "legacy job ${rec.id} PNG is invalid" }
+            },
+        }
+        let width_px = img.h.to_u64()
+        let length_px = img.w.to_u64()
+        let width_mm = width_px.to_f64() / dymo.PIXELS_PER_MM
+        let length_mm = length_px.to_f64() / dymo.PIXELS_PER_MM
+        let status: str = if rec.status == "printing" { "queued" }
+            else if rec.status == "queued" || rec.status == "printed" || rec.status == "failed" || rec.status == "canceled" { rec.status.clone() }
+            else { "failed" }
+        let error_text: str = if status == "failed" && rec.error.len() == 0 && rec.status != "failed" {
+            "legacy job had unknown status: ${rec.status}"
+        } else { rec.error.clone() }
+        let _ = db_exec(
+            "INSERT OR IGNORE INTO jobs(id, name, label_id, copies, width_mm, length_mm, width_px, length_px, copies_done, status, created_ms, updated_ms, error, size, png) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+            [
+                sql.int(rec.id.to_i64()),
+                sql.text(rec.name),
+                sql.int(rec.label_id.to_i64()),
+                sql.int(rec.copies.to_i64()),
+                sql.real(width_mm),
+                sql.real(length_mm),
+                sql.int(width_px.to_i64()),
+                sql.int(length_px.to_i64()),
+                sql.text(status),
+                sql.int(rec.created_ms.to_i64()),
+                sql.int(rec.updated_ms.to_i64()),
+                sql.text(error_text),
+                sql.int(rec.size.to_i64()),
+                sql.bytes(png),
+            ],
+        )?
+        imported += 1
     }
     imported
 }
 
 pub fn init_schema(data_dir: str) needs { sql.Db, std.sys.Fs, std.sys.Clock, std.Log } fails { BackendError } {
     db_script(SCHEMA_SQL)?
+    // Add copies_done to databases created before per-copy progress existed.
+    let schema_ver = setting_get("schema_version")?
+    let needs_alter = match schema_ver {
+        .Some(v) => v != "2",
+        .None => true,
+    }
+    if needs_alter {
+        let _: Option<i64> = try { sql.exec("ALTER TABLE jobs ADD COLUMN copies_done INTEGER NOT NULL DEFAULT 0", [])? }
+        setting_set("schema_version", "2")?
+    }
+    // Recover jobs left in 'printing' by a crash/restart.
+    let now = wall_ms()
+    let _ = db_exec(
+        "UPDATE jobs SET status = ?, updated_ms = ? WHERE status = 'printing' AND copies_done >= copies",
+        [sql.text("printed"), sql.int(now.to_i64())],
+    )?
+    let requeued = db_exec(
+        "UPDATE jobs SET status = ?, updated_ms = ? WHERE status = 'printing' AND copies_done < copies",
+        [sql.text("queued"), sql.int(now.to_i64())],
+    )?
+    if requeued > 0 { log_migration("interrupted_jobs_requeued", requeued.to_u64(), "") }
     let already = setting_get("legacy_json_imported")?
     if already is .Some(_) { return () }
+    let import_ok = true
     let label_count: u64 = db_scalar<u64>("SELECT count(*) FROM labels", [])?
     if label_count == 0 {
         let result: Result<u64, BackendError> = try { migrate_legacy_labels(data_dir)? }
         match result {
             .Ok(count) => if count > 0 { log_migration("legacy_labels_imported", count, "") },
-            .Err(err) => log_migration("legacy_labels_import_failed", 0, err.message()),
+            .Err(err) => {
+                log_migration("legacy_labels_import_failed", 0, err.message())
+                import_ok = false
+            },
         }
     }
     let job_count: u64 = db_scalar<u64>("SELECT count(*) FROM jobs", [])?
@@ -413,10 +455,15 @@ pub fn init_schema(data_dir: str) needs { sql.Db, std.sys.Fs, std.sys.Clock, std
         let result: Result<u64, BackendError> = try { migrate_legacy_jobs(data_dir)? }
         match result {
             .Ok(count) => if count > 0 { log_migration("legacy_jobs_imported", count, "") },
-            .Err(err) => log_migration("legacy_jobs_import_failed", 0, err.message()),
+            .Err(err) => {
+                log_migration("legacy_jobs_import_failed", 0, err.message())
+                import_ok = false
+            },
         }
     }
-    setting_set("legacy_json_imported", "1")?
+    if import_ok {
+        setting_set("legacy_json_imported", "1")?
+    }
     ()
 }
 
@@ -565,7 +612,7 @@ priv fn load_printer_snapshot() -> Option<PrinterStatusView> needs { sql.Db, std
 
 priv fn get_job_record(id: u64) -> JobRecord needs { sql.Db, std.Log } fails { BackendError } {
     let row = db_opt<JobRow>(
-        "SELECT id, name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size FROM jobs WHERE id = ?",
+        "SELECT id, name, label_id, copies, width_mm, length_mm, width_px, length_px, copies_done, status, created_ms, updated_ms, error, size FROM jobs WHERE id = ?",
         [sql.int(id.to_i64())],
     )?
     match row {
@@ -576,43 +623,78 @@ priv fn get_job_record(id: u64) -> JobRecord needs { sql.Db, std.Log } fails { B
 
 priv fn tick_impl() -> bool needs { sql.Db, std.sys.Clock, Printer, std.Log } fails { BackendError } {
     let started = std.perf.now_ns()
-    let queued = db_opt<JobRow>(
-        "SELECT id, name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size FROM jobs WHERE status = 'queued' ORDER BY id ASC LIMIT 1",
+    let printing = db_opt<JobRow>(
+        "SELECT id, name, label_id, copies, width_mm, length_mm, width_px, length_px, copies_done, status, created_ms, updated_ms, error, size FROM jobs WHERE status = 'printing' ORDER BY id ASC LIMIT 1",
         [],
     )?
-    let .Some(job) = queued else { return false }
+    let job = match printing {
+        .Some(j) => j,
+        .None => match db_opt<JobRow>(
+            "SELECT id, name, label_id, copies, width_mm, length_mm, width_px, length_px, copies_done, status, created_ms, updated_ms, error, size FROM jobs WHERE status = 'queued' ORDER BY id ASC LIMIT 1",
+            [],
+        )? {
+            .Some(j) => j,
+            .None => return false,
+        },
+    }
     let png_row = db_opt<PngRow>("SELECT png FROM jobs WHERE id = ?", [sql.int(job.id.to_i64())])?
     let error_msg = ""
+    let retryable = false
     match png_row {
         .None => error_msg = "print job image is missing",
         .Some(row) => {
             let result: Result<(), PrintError> = try {
-                Printer.print_png(row.png, job.copies.to_u32(), job.width_px, job.length_px)?
+                // Print one copy per tick so HTTP stays responsive and progress is durable.
+                Printer.print_png(row.png, 1, job.width_px, job.length_px)?
             }
             match result {
                 .Ok(()) => {},
-                .Err(e) => error_msg = e.describe(),
+                .Err(e) => {
+                    error_msg = e.describe()
+                    retryable = e.is_retryable()
+                },
             }
         },
     }
     let now = wall_ms()
+    let duration_ms = (std.perf.now_ns() - started) / 1_000_000
+    let total_copies = job.copies
     if error_msg.len() == 0 {
+        let done = job.copies_done + 1
+        let complete = done >= total_copies
+        let next_status = if complete { "printed" } else { "printing" }
         let _ = db_exec(
-            "UPDATE jobs SET status = ?, error = ?, updated_ms = ? WHERE id = ?",
-            [sql.text("printed"), sql.text(""), sql.int(now.to_i64()), sql.int(job.id.to_i64())],
+            "UPDATE jobs SET status = ?, error = ?, copies_done = ?, updated_ms = ? WHERE id = ?",
+            [sql.text(next_status), sql.text(""), sql.int(done.to_i64()), sql.int(now.to_i64()), sql.int(job.id.to_i64())],
         )?
+        if complete {
+            log_job_event("job_finished", job.id, "printed", job.copies.to_u32(), job.width_px, job.length_px, "", duration_ms)
+        } else {
+            log_job_event("job_progress", job.id, "printing", job.copies.to_u32(), job.width_px, job.length_px, "", duration_ms)
+        }
+    } else if retryable {
+        // Printer offline/asleep: keep the job pending (queued or printing partial) and retry on later ticks.
+        let next_error = "waiting for printer: $error_msg"
+        if job.error != next_error || job.status != "queued" && job.status != "printing" {
+            let next_status = if job.copies_done == 0 { "queued" } else { "printing" }
+            let _ = db_exec(
+                "UPDATE jobs SET status = ?, error = ?, updated_ms = ? WHERE id = ?",
+                [sql.text(next_status), sql.text(next_error), sql.int(now.to_i64()), sql.int(job.id.to_i64())],
+            )?
+            log_job_event("job_waiting", job.id, next_status, job.copies.to_u32(), job.width_px, job.length_px, next_error, duration_ms)
+        }
     } else {
         let _ = db_exec(
             "UPDATE jobs SET status = ?, error = ?, updated_ms = ? WHERE id = ?",
             [sql.text("failed"), sql.text(error_msg), sql.int(now.to_i64()), sql.int(job.id.to_i64())],
         )?
+        log_job_event("job_failed", job.id, "failed", job.copies.to_u32(), job.width_px, job.length_px, error_msg, duration_ms)
     }
-    let duration_ms = (std.perf.now_ns() - started) / 1_000_000
-    let final_status: str = if error_msg.len() == 0 { "printed" } else { "failed" }
-    log_job_event("job_finished", job.id, final_status, job.copies.to_u32(), job.width_px, job.length_px, error_msg, duration_ms)
-    // Refresh the stored printer snapshot after each job.
+    // Refresh the stored printer snapshot only when it is live and responsive.
     let live = Printer.status()
-    let _: Option<()> = try { save_printer_status(live)? }
+    if live.connected && live.responsive {
+        let _: Option<()> = try { save_printer_status(live)? }
+    }
     true
 }
 
@@ -701,7 +783,7 @@ pub layer Backend.Live: Backend needs { sql.Db, std.sys.Clock, Printer, std.Log 
     fn list_jobs() -> Vec<JobRecord> {
         let result: Result<Vec<JobRow>, BackendError> = try {
             db_query<JobRow>(
-                "SELECT id, name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size FROM jobs ORDER BY id DESC",
+                "SELECT id, name, label_id, copies, width_mm, length_mm, width_px, length_px, copies_done, status, created_ms, updated_ms, error, size FROM jobs ORDER BY id DESC",
                 [],
             )?
         }
@@ -744,7 +826,7 @@ pub layer Backend.Live: Backend needs { sql.Db, std.sys.Clock, Printer, std.Log 
         let job_name: str = "Label"
         if trimmed.len() > 0 { job_name = trimmed.clone() }
         let row = db_return_opt<JobRow>(
-            "INSERT INTO jobs(name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size, png) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size",
+            "INSERT INTO jobs(name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size, png) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, name, label_id, copies, width_mm, length_mm, width_px, length_px, copies_done, status, created_ms, updated_ms, error, size",
             [
                 sql.text(job_name),
                 sql.int(label_id.to_i64()),
@@ -807,7 +889,7 @@ pub layer Backend.Live: Backend needs { sql.Db, std.sys.Clock, Printer, std.Log 
         let .Some(png) = png_row else { fail BackendError.NotFound }
         let now = wall_ms()
         let row = db_return_opt<JobRow>(
-            "INSERT INTO jobs(name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size, png) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size",
+            "INSERT INTO jobs(name, label_id, copies, width_mm, length_mm, width_px, length_px, status, created_ms, updated_ms, error, size, png) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, name, label_id, copies, width_mm, length_mm, width_px, length_px, copies_done, status, created_ms, updated_ms, error, size",
             [
                 sql.text(old.name),
                 sql.int(old.label_id.to_i64()),

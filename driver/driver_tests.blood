@@ -242,7 +242,7 @@ test "print_label omits tear feed and retries wake statuses during handshake" {
             s.queue_bytes(status_frame(0, 0))
             s.queue_bytes(status_frame(4, 0))
             s.queue_bytes(status_frame(5, 0))
-            s.queue_bytes(status_frame(2, 0))
+            s.queue_bytes(status_frame(1, 0))
         } }
         let data: Vec<u8> = [0x00, 0xFF]
         print_label(data, 1, DEFAULT_JOB_ID, false)?
@@ -266,6 +266,61 @@ test "print_label rejects a status outside the accepted range and sends no foote
         }
         assert ok
         assert state_writes(mock) == 4
+    }
+}
+
+test "print_label propagates Locked and writes no job when another host holds the printer" {
+    let mock = new_mock(16)
+    defer std.sync.Shared.release_mutex(move mock)
+    provide { Usb.Mock(std.sync.Shared.share(mock)), std.sys.Clock.Fixed } {
+        mock.with_mutex { mut s => {
+            s.queue_bytes(status_frame(0, 0))
+            s.queue_bytes(status_frame(5, 0))
+        } }
+        let ok = try { print_label([0, 0], 1, DEFAULT_JOB_ID, true)?; false } catch {
+            Error.Locked => true,
+            _ => ?,
+        }
+        assert ok
+        assert state_writes(mock) == 2
+        { let got = state_write(mock, 1); assert std.bytes.eq(got, [0x1B, 'A', 1]) }
+    }
+}
+
+test "print_label rejects printer error and cancel statuses" {
+    for status in [2u8, 3] {
+        let mock = new_mock(16)
+        defer std.sync.Shared.release_mutex(move mock)
+        provide { Usb.Mock(std.sync.Shared.share(mock)), std.sys.Clock.Fixed } {
+            mock.with_mutex { mut s => {
+                s.queue_bytes(status_frame(0, 0))
+                s.queue_bytes(status_frame(0, 0))
+                s.queue_bytes(status_frame(status, 0))
+            } }
+            let ok = try { print_label([0, 0], 1, DEFAULT_JOB_ID, true)?; false } catch {
+                Error.Rejected { print_status } => print_status == status,
+                _ => ?,
+            }
+            assert ok
+            assert state_writes(mock) == 4
+            { let got = state_write(mock, 3); assert std.bytes.eq(got, [0x1B, 'A', 0]) }
+        }
+    }
+}
+
+test "acquire_lock rejects a printer reporting error or cancel" {
+    let mock = new_mock(DOTS_LW550)
+    defer std.sync.Shared.release_mutex(move mock)
+    provide { Usb.Mock(std.sync.Shared.share(mock)), std.sys.Clock.Fixed } {
+        mock.with_mutex { mut s => {
+            s.queue_bytes(status_frame(0, 0))
+            s.queue_bytes(status_frame(2, 0))
+        } }
+        let ok = try { acquire_lock()?; false } catch {
+            Error.Rejected { print_status } => print_status == 2,
+            _ => ?,
+        }
+        assert ok
     }
 }
 

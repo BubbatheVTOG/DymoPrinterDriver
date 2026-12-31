@@ -273,6 +273,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: 4px 9px; border-radius: 999px;
   white-space: nowrap;
 }
+.label-chip.dirty { border-color: #f6deb0; background: var(--warning-soft); color: var(--warning); }
 
 .canvas-scroll {
   flex: 1; min-height: 0; overflow: auto;

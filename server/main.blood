@@ -23,13 +23,25 @@ pub fn main() -> u8 needs { std.sys.Env } {
             let data_dir = env_or("DYMO_DATA_DIR", "data")
             let web_dir = env_or("DYMO_WEB_DIR", "web")
             let port = env_port()
+            let bind_raw = env_or("DYMO_BIND", "127.0.0.1")
+            let api_token = env_or("DYMO_API_TOKEN", "")
+            let bind_any = bind_raw == "any" || bind_raw == "0.0.0.0" || bind_raw == "*"
+            if !bind_any && bind_raw != "127.0.0.1" && bind_raw != "localhost" {
+                std.sys.Stdio.eprintln("dymo web: invalid DYMO_BIND '${bind_raw}' (use 127.0.0.1, localhost, any, or 0.0.0.0)")
+                return 1
+            }
+            if bind_any && api_token.len() == 0 {
+                std.sys.Stdio.eprintln("dymo web: DYMO_BIND=${bind_raw} exposes the server on the network; set DYMO_API_TOKEN to a non-empty access token or use the default loopback bind")
+                return 1
+            }
+            let bind_addr: u32 = if bind_any { http.ANY_ADDR } else { http.LOOPBACK }
             std.sys.Fs.make_dir_all(data_dir)?
             let db_path = "${data_dir}/dymo.db"
             provide { sql.sqlite.Open(db_path, .{}) } {
                 init_schema(data_dir)?
-                provide { Printer.Live, Backend.Live, WebApp(web_dir.clone()) } {
+                provide { Printer.Live, Backend.Live, WebApp(web_dir.clone(), api_token.clone()) } {
                     let options = http.ServeOptions {
-                        addr: http.ANY_ADDR,
+                        addr: bind_addr,
                         config: http.Config { max_body: 16_777_216 },
                         tick_ms: Option.Some(200u64),
                     }
@@ -37,6 +49,8 @@ pub fn main() -> u8 needs { std.sys.Env } {
                         std.log.Field.Uint("port", port.to_u64()),
                         std.log.Field.Str("data_dir", data_dir),
                         std.log.Field.Str("web_dir", web_dir),
+                        std.log.Field.Str("bind", if bind_any { "any" } else { "loopback" }),
+                        std.log.Field.Bool("auth_enabled", api_token.len() > 0),
                     ])
                     http.serve_with(port, options, |_ms: u64| -> http.TickAction {
                         let _ = Backend.tick()

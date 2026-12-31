@@ -30,7 +30,7 @@ test "web API serves labels, jobs, printer status and static files" {
         defer std.sync.Shared.release_mutex(move mock)
         provide { sql.sqlite.Open(db_path, .{}) } {
             init_schema(data_dir)?
-        provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live, WebApp(web_dir) } {
+        provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live, WebApp(web_dir, "") } {
             let home = http.call(http.Method.Get, "/")
             assert home.status == 200
             assert response_text(home).contains("DYMO")
@@ -130,6 +130,35 @@ test "web API serves labels, jobs, printer status and static files" {
             let gone = http.call(http.Method.Get, "/api/labels/1")
             assert gone.status == 404
         }
+        }
+    }
+}
+
+test "web API enforces bearer token and same-origin checks when configured" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
+        let td = std.r#test.TempDir.with_prefix("dymo-web-auth")?
+        defer { std.r#test.TempDir.close_quiet(move td) }
+        let web_dir = td.join("web")?
+        std.sys.Fs.make_dir_all(web_dir)?
+        let data_dir = td.join("data")?
+        std.sys.Fs.make_dir_all(data_dir)?
+        let mock = std.sync.Shared.new_mutex(MockPrinterState.new())
+        defer std.sync.Shared.release_mutex(move mock)
+        provide { sql.sqlite.Open("${data_dir}/dymo.db", .{}) } {
+            init_schema(data_dir)?
+            provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live, WebApp(web_dir, "secret-token") } {
+                let unauth = http.call(http.Method.Get, "/api/config")
+                assert unauth.status == 401
+                let wrong = http.call(http.Method.Get, "/api/config", "Authorization: Bearer nope")
+                assert wrong.status == 401
+                let ok = http.call(http.Method.Get, "/api/config", "Authorization: Bearer secret-token")
+                assert ok.status == 200
+                assert http.Response.header(ok, "Cache-Control") == .Some("no-store")
+                let evil = http.call(http.Method.Post, "/api/labels", "Authorization: Bearer secret-token\r\nOrigin: http://evil.example\r\nHost: localhost", "{\"name\":\"X\"}")
+                assert evil.status == 403
+                let same = http.call(http.Method.Post, "/api/labels", "Authorization: Bearer secret-token\r\nOrigin: http://localhost\r\nHost: localhost", "{\"name\":\"X\"}")
+                assert same.status == 201
+            }
         }
     }
 }

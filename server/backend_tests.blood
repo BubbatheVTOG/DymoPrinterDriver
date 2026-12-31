@@ -90,11 +90,18 @@ test "backend print queue processes, retries, cancels and reprints jobs" {
             assert bad_png
 
             assert Backend.tick()
+            let progress = Backend.get_job(1)?
+            assert progress.status == "printing"
+            assert progress.copies_done == 1
+            assert mock.with_mutex { s => s.print_count() } == 1
+            assert mock.with_mutex { s => s.print_copies_at(0) } == 1
+            assert Backend.tick()
             assert !Backend.tick()
             let done = Backend.get_job(1)?
             assert done.status == "printed"
-            assert mock.with_mutex { s => s.print_count() } == 1
-            assert mock.with_mutex { s => s.print_copies_at(0) } == 2
+            assert done.copies_done == 2
+            assert mock.with_mutex { s => s.print_count() } == 2
+            assert mock.with_mutex { s => s.print_copies_at(1) } == 1
             let printed_png = mock.with_mutex { s => s.print_bytes_at(0) }
             assert std.bytes.eq(printed_png, png)
             let preview = Backend.get_job_png(1)?
@@ -117,6 +124,8 @@ test "backend print queue processes, retries, cancels and reprints jobs" {
             let retried2 = Backend.retry_job(2)?
             assert retried2.status == "queued"
             mock.with_mutex { mut s => s.set_fail(Option<str>.None) }
+            assert Backend.tick()
+            assert Backend.get_job(2)?.status == "printing"
             assert Backend.tick()
             assert Backend.get_job(2)?.status == "printed"
 
@@ -166,7 +175,9 @@ test "legacy JSON labels and jobs are imported once into SQLite" {
         std.sys.Fs.write_atomic("${data_dir}/labels.json", b"[{\"id\":1,\"name\":\"Old Label\",\"updated_ms\":123}]")?
         std.sys.Fs.write_atomic("${data_dir}/labels/1.json", b"{\"name\":\"Old Label\",\"elements\":[]}")?
         std.sys.Fs.write_atomic("${data_dir}/jobs.json", b"[{\"id\":7,\"name\":\"Old Job\",\"label_id\":1,\"copies\":1,\"status\":\"printed\",\"created_ms\":10,\"updated_ms\":20,\"error\":\"\",\"size\":4}]")?
-        std.sys.Fs.write_atomic("${data_dir}/jobs/7.png", b"png!")?
+        let legacy_pixels: Vec<u8> = Vec.filled(4 * 8 * 4, 255u8)
+        let legacy_png = image.png_encode(image.Image { w: 4, h: 8, pixels: legacy_pixels })?
+        std.sys.Fs.write_atomic("${data_dir}/jobs/7.png", legacy_png)?
         let db_path = "${data_dir}/dymo.db"
         let mock = std.sync.Shared.new_mutex(MockPrinterState.new())
         defer std.sync.Shared.release_mutex(move mock)
@@ -185,8 +196,130 @@ test "legacy JSON labels and jobs are imported once into SQLite" {
                 assert jobs.len() == 1
                 assert jobs[0].id == 7
                 assert jobs[0].status == "printed"
+                assert jobs[0].copies_done == 0
                 let png = Backend.get_job_png(7)?
-                assert std.bytes.eq(png, b"png!")
+                assert std.bytes.eq(png, legacy_png)
+            }
+        }
+    }
+}
+
+
+test "offline printer leaves job queued and resumes automatically" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
+        let td = std.r#test.TempDir.with_prefix("dymo-offline")?
+        defer { std.r#test.TempDir.close_quiet(move td) }
+        let data_dir = td.join("data")?
+        let png = white_label_png()?
+        std.sys.Fs.make_dir_all(data_dir)?
+        let mock = std.sync.Shared.new_mutex(MockPrinterState.new())
+        defer std.sync.Shared.release_mutex(move mock)
+        mock.with_mutex { mut s => s.set_no_device(true) }
+        provide { sql.sqlite.Open("${data_dir}/dymo.db", .{}) } {
+            init_schema(data_dir)?
+            provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
+                let job = Backend.submit_job("Offline", 0, 1, 27.0, 87.0, png)?
+                assert Backend.tick()
+                let waiting = Backend.get_job(job.id)?
+                assert waiting.status == "queued"
+                assert waiting.error.starts_with("waiting for printer:")
+                assert mock.with_mutex { s => s.print_count() } == 0
+                mock.with_mutex { mut s => s.set_no_device(false) }
+                assert Backend.tick()
+                assert Backend.get_job(job.id)?.status == "printed"
+            }
+        }
+    }
+}
+
+test "partial copy failure retries only remaining copies" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
+        let td = std.r#test.TempDir.with_prefix("dymo-partial")?
+        defer { std.r#test.TempDir.close_quiet(move td) }
+        let data_dir = td.join("data")?
+        let png = white_label_png()?
+        std.sys.Fs.make_dir_all(data_dir)?
+        let mock = std.sync.Shared.new_mutex(MockPrinterState.new())
+        defer std.sync.Shared.release_mutex(move mock)
+        provide { sql.sqlite.Open("${data_dir}/dymo.db", .{}) } {
+            init_schema(data_dir)?
+            provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
+                let job = Backend.submit_job("Partial", 0, 2, 27.0, 87.0, png)?
+                assert Backend.tick()
+                assert Backend.get_job(job.id)?.status == "printing"
+                mock.with_mutex { mut s => s.set_fail(Option<str>.Some("paper jam")) }
+                assert Backend.tick()
+                let failed = Backend.get_job(job.id)?
+                assert failed.status == "failed"
+                assert failed.copies_done == 1
+                mock.with_mutex { mut s => s.set_fail(Option<str>.None) }
+                let retried = Backend.retry_job(job.id)?
+                assert retried.status == "queued"
+                assert retried.copies_done == 1
+                assert Backend.tick()
+                let done = Backend.get_job(job.id)?
+                assert done.status == "printed"
+                assert done.copies_done == 2
+                assert mock.with_mutex { s => s.print_count() } == 2
+            }
+        }
+    }
+}
+
+test "offline tick preserves cached printer snapshot" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
+        let td = std.r#test.TempDir.with_prefix("dymo-snap")?
+        defer { std.r#test.TempDir.close_quiet(move td) }
+        let data_dir = td.join("data")?
+        let png = white_label_png()?
+        std.sys.Fs.make_dir_all(data_dir)?
+        let mock = std.sync.Shared.new_mutex(MockPrinterState.new())
+        defer std.sync.Shared.release_mutex(move mock)
+        provide { sql.sqlite.Open("${data_dir}/dymo.db", .{}) } {
+            init_schema(data_dir)?
+            provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
+                let online = Backend.printer_status()
+                assert online.sku == "30252"
+                assert online.label_count == 100
+                mock.with_mutex { s => s.set_status(offline_status(0)) }
+                mock.with_mutex { mut s => s.set_no_device(true) }
+                let job = Backend.submit_job("Snapshot", 0, 1, 27.0, 87.0, png)?
+                assert Backend.tick()
+                let cached = Backend.printer_status()
+                assert cached.cached
+                assert cached.sku == "30252"
+                assert cached.label_count == 100
+                assert !cached.connected
+                let _ = job
+            }
+        }
+    }
+}
+
+test "legacy migration failure is logged, retried, and not marked imported" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
+        let td = std.r#test.TempDir.with_prefix("dymo-legacy-fail")?
+        defer { std.r#test.TempDir.close_quiet(move td) }
+        let data_dir = td.join("data")?
+        std.sys.Fs.make_dir_all("${data_dir}/labels")?
+        std.sys.Fs.write_atomic("${data_dir}/labels.json", b"not valid json")?
+        let mock = std.sync.Shared.new_mutex(MockPrinterState.new())
+        defer std.sync.Shared.release_mutex(move mock)
+        let db_path = "${data_dir}/dymo.db"
+        provide { sql.sqlite.Open(db_path, .{}) } {
+            init_schema(data_dir)?
+            provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
+                assert Backend.list_labels().len() == 0
+            }
+        }
+        std.sys.Fs.write_atomic("${data_dir}/labels.json", b"[{\"id\":1,\"name\":\"Recovered\",\"updated_ms\":5}]")?
+        std.sys.Fs.write_atomic("${data_dir}/labels/1.json", b"{\"name\":\"Recovered\",\"elements\":[]}")?
+        provide { sql.sqlite.Open(db_path, .{}) } {
+            init_schema(data_dir)?
+            provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
+                let labels = Backend.list_labels()
+                assert labels.len() == 1
+                assert labels[0].name == "Recovered"
             }
         }
     }
