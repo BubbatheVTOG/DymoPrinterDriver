@@ -614,7 +614,7 @@
         x2: Math.round(x + len / 2), y2: Math.round(y), strokeWidth: 6,
       });
     } else if (type === 'qr') {
-      const size = clamp(Math.round(dims.h * 0.68), 90, 280);
+      const size = clamp(Math.round(dims.h * 0.82), 120, 280);
       el = normalizeElement({
         id: uid(), type: 'qr', w: size, h: size,
         x: Math.round(x - size / 2), y: Math.round(y - size / 2),
@@ -945,9 +945,29 @@
         fieldComponent('X', 'x', el.x, { step: 1 }),
         fieldComponent('Y', 'y', el.y, { step: 1 }),
       ]));
+      const payload = qrPayload(el);
       nodes.push(h('div', { class: 'field' },
         h('span', {}, 'Encoded payload'),
-        h('div', { class: 'glyph-preview' }, qrPayload(el) || '(empty)')));
+        h('div', { class: 'glyph-preview' }, payload || '(empty)')));
+      let infoText = '';
+      let infoBad = false;
+      try {
+        const enc = window.QRCodeGen.encode(payload || ' ', el.ecl || 'M');
+        const total = enc.size + 8;
+        const modulePx = Math.max(1, Math.floor(Math.min(el.w, el.h) / total));
+        const moduleMm = (modulePx / PX_PER_MM).toFixed(2);
+        infoText = `${enc.size}×${enc.size} modules · v${enc.version} ${enc.ecl} · ${modulePx} px/module (${moduleMm} mm)`;
+        if (modulePx < 4) {
+          infoBad = true;
+          infoText += ' — below 4 px/module (~0.34 mm); increase size or shorten the message for reliable scanning';
+        }
+      } catch (err) {
+        infoBad = true;
+        infoText = err && err.message ? err.message : 'QR encoding failed';
+      }
+      nodes.push(h('div', { class: 'field' },
+        h('span', {}, 'QR capacity / module size'),
+        h('div', { class: infoBad ? 'glyph-preview glyph-error' : 'glyph-preview' }, infoText)));
     } else if (el.type === 'image') {
       nodes.push(grid('field-grid two', [
         fieldComponent('X', 'x', el.x, { step: 1 }),
