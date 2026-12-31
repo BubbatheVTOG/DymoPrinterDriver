@@ -1,8 +1,9 @@
 # DYMO LabelWriter 550 — Blood driver
 
-A native Linux driver for the DYMO LabelWriter 550 / 550 Turbo / 5XL
+A cross-platform driver for the DYMO LabelWriter 550 / 550 Turbo / 5XL
 (LW5 raster protocol) written in [Blood](https://github.com/anomalyco/blood),
-plus a small demo program that drives it.
+plus a small demo program that drives it. The protocol is architecture- and
+OS-independent; USB access goes through a narrow libusb-1.0 binding.
 
 ## Layout
 
@@ -12,8 +13,8 @@ plus a small demo program that drives it.
 ├── protocol.blood       # pure LW5 codecs: status/version/SKU, job frames, raster packing
 ├── driver.blood         # lock acquisition, status handshake, print job sequencing
 ├── usb.blood            # Usb service boundary + scripted mock transport for wire tests
-├── usb_live.blood       # Linux libusb transport layer (Usb.Live)
-├── usb_shim.c           # narrow libusb-1.0 C binding
+├── usb_live.blood       # libusb transport layer (Usb.Live)
+├── usb_shim.c           # portable libusb-1.0 C binding
 ├── demo.blood           # demo CLI: status and print a simple generated label
 └── *_tests.blood        # protocol, wiremock-style driver, and demo rendering tests
 ```
@@ -25,11 +26,51 @@ exact LW5 frames over the wire.
 
 ## Requirements
 
-- Linux with Blood `0.0.29` on `PATH`
+- Blood `0.0.29` on `PATH`
 - Clang 16+
-- `libusb-1.0` development headers and library (`libusb-1.0-0-dev` / `libusb`)
+- `libusb-1.0` development headers and library (`libusb-1.0-0-dev` on
+  Debian/Ubuntu/Raspberry Pi OS, `libusb` on Arch, `brew install libusb` on macOS)
 - A DYMO 5-series printer reachable through libusb (`0922:0028`, `0922:0029`,
-  or `0922:002a`), with permissions for the user's `/dev/bus/usb/*` node
+  or `0922:002a`), with permissions for the user's `/dev/bus/usb/*` node on Linux
+
+`package.blood` carries per-OS link settings: Linux links `usb-1.0`, macOS
+adds Homebrew/`/usr/local` include and library paths, and Windows uses the
+`libusb-1.0` import library (experimental, with the WinUSB driver installed).
+
+### Target platforms
+
+| Target | Status | Notes |
+|---|---|---|
+| Linux x86_64 | supported | default build host |
+| Linux arm64 (Raspberry Pi Zero 2 W) | cross-built | requires a 64-bit OS (aarch64); see below |
+| macOS arm64/x64 | supported by libusb backend | Homebrew libusb; macOS 15+ output |
+| Windows x64 | experimental | libusb WinUSB driver + import library |
+
+Blood has no 32-bit ARM target, so the Pi Zero 2 W must run a **64-bit
+Raspberry Pi OS** image. The Pi Zero 2 W CPU is a Cortex-A53 (ARMv8.0-A, no
+LSE atomics or dot-product), while Blood's released Linux arm64 toolchain and
+default build target use ARMv8.2-A features. The released `blood` compiler
+therefore does not run natively on a Pi Zero 2 W. Build the program for the Pi
+on a supported x86_64/arm64 host (or under arm64 emulation) with
+`BLOOD_CPU=generic`, which emits an ARMv8.0-A-compatible binary:
+
+```sh
+# Needs an aarch64 sysroot containing libusb-1.0 headers/library,
+# e.g. a 64-bit Raspberry Pi OS rootfs or Debian arm64 sysroot.
+BLOOD_CPU=generic blood build --target linux-arm64 -o dymo-demo-arm64
+```
+
+If Clang cannot find the cross sysroot, set `BLOOD_CC` to a wrapper named
+`clang`/`aarch64-linux-gnu-clang` that passes `--target=aarch64-linux-gnu
+--sysroot=<dir>` (see Blood's `docs/targets.md`). Copy `dymo-demo-arm64` to
+the Pi; it needs only the runtime `libusb-1.0-0` package and USB permissions.
+
+On the Pi, grant device access with a udev rule such as
+`/etc/udev/rules.d/91-dymo.rules`:
+
+```udev
+SUBSYSTEM=="usb", ATTR{idVendor}=="0922", MODE="0666"
+```
 
 ## Build, test, run
 

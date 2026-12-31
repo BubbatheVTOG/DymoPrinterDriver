@@ -6,6 +6,7 @@
  * -4 I/O, -5 not found).
  */
 #include <libusb-1.0/libusb.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>

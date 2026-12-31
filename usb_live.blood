@@ -1,4 +1,6 @@
-/// Linux libusb-1.0 transport for the LabelWriter 5-series driver.
+/// libusb-1.0 transport for the LabelWriter 5-series driver.
+/// The same layer runs on Linux (x86_64 and arm64), macOS, and Windows builds
+/// that provide a libusb-1.0 link in `package.blood`.
 namespace dymo
 
 pub extern service Libusb {
