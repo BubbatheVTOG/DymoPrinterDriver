@@ -1,0 +1,97 @@
+/// Label media geometry and PNG -> LW5 raster conversion.
+namespace dymo
+
+/// 87 x 27 mm address label: 27 mm across the print head, 87 mm along the feed.
+pub const LABEL_WIDTH_MM: f64 = 27.0
+pub const LABEL_LENGTH_MM: f64 = 87.0
+
+pub const LABEL_WIDTH_DOTS: u64 = 318
+pub const LABEL_LENGTH_DOTS: u64 = 1027
+
+@derive(Eq, Show)
+pub enum RasterError {
+    Decode
+    Dimensions { got_w: u32, got_h: u32, want_w: u32, want_h: u32 }
+    MediaTooWide { media_w: u64, head_dots: u64 }
+    BadHead { head_dots: u64 }
+}
+
+pub struct PrintRaster {
+    pub data: Vec<u8>
+    pub width_lines: u32
+}
+
+pub fn mm_to_px(mm: f64) -> u64 {
+    (mm * PIXELS_PER_MM).to_u64()
+}
+
+pub fn media_width_dots() -> u64 {
+    mm_to_px(LABEL_WIDTH_MM)
+}
+
+pub fn label_length_dots() -> u64 {
+    mm_to_px(LABEL_LENGTH_MM)
+}
+
+/// Converts a label PNG in natural landscape orientation (width = feed length,
+/// height = media width across the head) into the printer's raster layout.
+/// The design is rotated 90 degrees clockwise: design x becomes feed line y,
+/// and design y maps to head dots `media_w - 1 - y` from the left edge.
+pub fn raster_from_png(
+    png: [u8],
+    head_dots: u32,
+    media_w: u64,
+    feed_len: u64,
+) -> PrintRaster fails { RasterError } {
+    if head_dots == 0 || head_dots % 8 != 0 {
+        fail RasterError.BadHead { head_dots: head_dots.to_u64() }
+    }
+    if media_w > head_dots.to_u64() {
+        fail RasterError.MediaTooWide { media_w, head_dots: head_dots.to_u64() }
+    }
+    let img = try { image.decode(png, image.Caps.default())? } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+            fail RasterError.Decode
+        }
+    }
+    if img.w.to_u64() != feed_len || img.h.to_u64() != media_w {
+        fail RasterError.Dimensions {
+            got_w: img.w,
+            got_h: img.h,
+            want_w: feed_len.to_u32(),
+            want_h: media_w.to_u32(),
+        }
+    }
+    let bytes_per_line = head_dots.to_u64() / 8
+    let pixels = img.pixels.view_of()
+    let out = std.bytes.Bytes.with_capacity(feed_len * bytes_per_line)
+    for feed_y in 0..feed_len {
+        let bx: u64 = 0
+        while bx < bytes_per_line {
+            let byte: u8 = 0
+            for bit in 0..8 {
+                let head_x = bx * 8 + bit
+                let dark = if head_x < media_w {
+                    let design_y = media_w - 1 - head_x
+                    let at = (design_y * feed_len + feed_y) * 4
+                    let r = pixels[at].to_u32()
+                    let g = pixels[at + 1].to_u32()
+                    let b = pixels[at + 2].to_u32()
+                    let a = pixels[at + 3].to_u32()
+                    let luma = (299 * r + 587 * g + 114 * b) / 1000
+                    // Composite onto white so transparent pixels stay blank.
+                    let composite = (luma * a + 255 * (255 - a)) / 255
+                    composite < 128
+                } else {
+                    false
+                }
+                if dark {
+                    byte = byte | (0x80u64 >> bit).to_u8()
+                }
+            }
+            out.push_byte(byte)
+            bx += 1
+        }
+    }
+    PrintRaster { data: out.into_vec(), width_lines: feed_len.to_u32() }
+}

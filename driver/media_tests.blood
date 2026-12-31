@@ -1,0 +1,82 @@
+namespace dymo
+
+fn blank_rgba(w: u32, h: u32) -> Vec<u8> {
+    let pixels: Vec<u8> = Vec.filled(w.to_u64() * h.to_u64() * 4, 255)
+    pixels
+}
+
+fn paint_black(mut pixels: Vec<u8>, w: u32, x: u32, y: u32, alpha: u8) {
+    let at = ((y.to_u64() * w.to_u64()) + x.to_u64()) * 4
+    pixels[at] = 0
+    pixels[at + 1] = 0
+    pixels[at + 2] = 0
+    pixels[at + 3] = alpha
+}
+
+test "media geometry matches 87x27mm at 300dpi" {
+    assert media_width_dots() == 318
+    assert label_length_dots() == 1027
+    assert LABEL_WIDTH_DOTS == 318
+    assert LABEL_LENGTH_DOTS == 1027
+}
+
+test "raster rotation maps label corners onto the head and feed" {
+    let pixels = blank_rgba(4, 8)
+    paint_black(mut pixels, 4, 0, 7, 255) // design bottom-left -> head dot 0, feed line 0
+    paint_black(mut pixels, 4, 1, 0, 255) // design top row -> head dot 7, feed line 1
+    paint_black(mut pixels, 4, 2, 3, 255) // head dot 4, feed line 2
+    paint_black(mut pixels, 4, 3, 4, 255) // head dot 3, feed line 3
+    let png = image.png_encode(image.Image { w: 4, h: 8, pixels })?
+    let raster = raster_from_png(png, 16, 8, 4)?
+    assert raster.width_lines == 4
+    assert raster.data.len() == 8
+    assert std.bytes.eq(raster.data, [
+        0x80, 0x00,
+        0x01, 0x00,
+        0x08, 0x00,
+        0x10, 0x00,
+    ])
+}
+
+test "transparent dark pixels composite onto white" {
+    let pixels = blank_rgba(4, 8)
+    paint_black(mut pixels, 4, 0, 0, 0)
+    let png = image.png_encode(image.Image { w: 4, h: 8, pixels })?
+    let raster = raster_from_png(png, 16, 8, 4)?
+    for b in raster.data {
+        assert b == 0
+    }
+}
+
+test "raster rejects dimensions that do not match the label geometry" {
+    let pixels = blank_rgba(4, 8)
+    let png = image.png_encode(image.Image { w: 4, h: 8, pixels })?
+    let bad = try { raster_from_png(png, 16, 8, 5)?; false } catch {
+        RasterError.Dimensions { got_w, got_h, want_w, want_h } => {
+            got_w == 4 && got_h == 8 && want_w == 5 && want_h == 8
+        },
+        _ => ?,
+    }
+    assert bad
+    let too_wide = try { raster_from_png(png, 8, 9, 4)?; false } catch {
+        RasterError.MediaTooWide { .. } => true,
+        _ => ?,
+    }
+    assert too_wide
+    let bad_head = try { raster_from_png(png, 12, 8, 4)?; false } catch {
+        RasterError.BadHead { .. } => true,
+        _ => ?,
+    }
+    assert bad_head
+}
+
+test "real 87x27mm label converts to 1027 LW5 lines" {
+    let pixels = blank_rgba(1027, 318)
+    let png = image.png_encode(image.Image { w: 1027, h: 318, pixels })?
+    let raster = raster_from_png(png, 672, 318, 1027)?
+    assert raster.width_lines == 1027
+    assert raster.data.len() == 1027 * 84
+    for b in raster.data {
+        assert b == 0
+    }
+}

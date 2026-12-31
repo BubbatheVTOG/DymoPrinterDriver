@@ -1,0 +1,238 @@
+/// Server-facing printer abstraction: live libusb driver plus a scriptable mock.
+namespace dymo.web
+
+@derive(std.Json, Eq, Show)
+pub struct PrinterStatusView {
+    pub connected: bool
+    pub responsive: bool
+    pub error: str
+    pub product: str
+    pub head_dots: u64
+    pub print_status: u64
+    pub print_status_text: str
+    pub job_id: u64
+    pub label_index: u64
+    pub head_state: u64
+    pub density: u64
+    pub bay_status: u64
+    pub sku: str
+    pub error_id: u64
+    pub label_count: u64
+    pub eps_present: bool
+    pub head_voltage: u64
+    pub last_checked_ms: u64
+    pub cached: bool = false
+}
+
+@derive(Eq, Show)
+pub enum PrintError {
+    NoDevice
+    OpenFailed
+    RasterFailed { message: str }
+    PrintFailed { message: str }
+}
+
+pub fn PrintError.describe(e: PrintError) -> str {
+    match e {
+        .NoDevice => "No DYMO 5-series printer found"
+        .OpenFailed => "Could not open the printer"
+        .RasterFailed { message } => message.clone()
+        .PrintFailed { message } => message.clone()
+    }
+}
+
+pub fn offline_status(now_ms: u64) -> PrinterStatusView {
+    PrinterStatusView {
+        connected: false,
+        responsive: false,
+        error: "No DYMO 5-series printer found",
+        product: "",
+        head_dots: 672,
+        print_status: 0,
+        print_status_text: "offline",
+        job_id: 0,
+        label_index: 0,
+        head_state: 0,
+        density: 0,
+        bay_status: 0,
+        sku: "",
+        error_id: 0,
+        label_count: 0,
+        eps_present: false,
+        head_voltage: 0,
+        last_checked_ms: now_ms,
+    }
+}
+
+pub fn wall_ms() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns <= 0 { 0 } else { (ns / 1_000_000).to_u64() }
+}
+
+pub service Printer {
+    fn status() -> PrinterStatusView
+    fn print_png(png: [u8], copies: u32, media_w: u64, feed_len: u64) -> () fails { PrintError }
+}
+
+/// Real printer layer backed by the libusb driver.
+pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock } {
+    fn status() -> PrinterStatusView {
+        let now = wall_ms()
+        let opened: Option<dymo.LiveDevice> = try dymo.open_device(-1, -1)
+        match opened {
+            .None => offline_status(now),
+            .Some(dev) => {
+                let product = dev.product.clone()
+                let head_dots = dev.head_dots
+                let transport = dev.transport_state()
+                defer dymo.close_device(dev)
+                provide { dymo.Usb.Live(transport) } {
+                    let result: Result<dymo.Status, dymo.Error> = try { dymo.get_status(0, 1500)? }
+                    match result {
+                        .Ok(st) => PrinterStatusView {
+                            connected: true,
+                            responsive: true,
+                            error: "",
+                            product,
+                            head_dots: head_dots.to_u64(),
+                            print_status: st.print_status.to_u64(),
+                            print_status_text: dymo.status_text(st.print_status),
+                            job_id: st.job_id.to_u64(),
+                            label_index: st.label_index.to_u64(),
+                            head_state: st.head_state.to_u64(),
+                            density: st.density.to_u64(),
+                            bay_status: st.bay_status.to_u64(),
+                            sku: st.sku.clone(),
+                            error_id: st.error_id.to_u64(),
+                            label_count: st.label_count.to_u64(),
+                            eps_present: st.eps_present,
+                            head_voltage: st.head_voltage.to_u64(),
+                            last_checked_ms: wall_ms(),
+                            cached: false,
+                        },
+                        .Err(err) => PrinterStatusView {
+                            connected: true,
+                            responsive: false,
+                            error: "$err",
+                            product,
+                            head_dots: head_dots.to_u64(),
+                            print_status: 0,
+                            print_status_text: "not answering",
+                            job_id: 0,
+                            label_index: 0,
+                            head_state: 0,
+                            density: 0,
+                            bay_status: 0,
+                            sku: "",
+                            error_id: 0,
+                            label_count: 0,
+                            eps_present: false,
+                            head_voltage: 0,
+                            last_checked_ms: wall_ms(),
+                            cached: false,
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+    fn print_png(png: [u8], copies: u32, media_w: u64, feed_len: u64) -> () fails { PrintError } {
+        let opened: Option<dymo.LiveDevice> = try dymo.open_device(-1, -1)
+        let .Some(dev) = opened else { fail PrintError.NoDevice }
+        let transport = dev.transport_state()
+        defer dymo.close_device(dev)
+        provide { dymo.Usb.Live(transport) } {
+            let head_dots = dymo.Usb.head_dots()
+            let raster = try {
+                dymo.raster_from_png(png, head_dots, media_w, feed_len)?
+            } catch {
+                e => fail PrintError.RasterFailed { message: "$e" },
+            }
+            let remaining = copies
+            while remaining > 0 {
+                try {
+                    dymo.print_label(raster.data, raster.width_lines, dymo.DEFAULT_JOB_ID, true)?
+                } catch {
+                    e => fail PrintError.PrintFailed { message: "$e" },
+                }
+                remaining -= 1
+            }
+        }
+    }
+}
+
+pub struct MockPrinterState {
+    pub status: PrinterStatusView
+    pub prints: Vec<Vec<u8>>
+    pub copies_log: Vec<u32>
+    pub fail_message: Option<str>
+}
+
+pub fn MockPrinterState.new() -> MockPrinterState {
+    MockPrinterState {
+        status: PrinterStatusView {
+            connected: true,
+            responsive: true,
+            error: "",
+            product: "DYMO LabelWriter 550 (mock)",
+            head_dots: 672,
+            print_status: 0,
+            print_status_text: "idle (lock held by us)",
+            job_id: 0,
+            label_index: 0,
+            head_state: 0,
+            density: 100,
+            bay_status: 8,
+            sku: "30252",
+            error_id: 0,
+            label_count: 100,
+            eps_present: false,
+            head_voltage: 0,
+            last_checked_ms: 0,
+            cached: false,
+        },
+        prints: [],
+        copies_log: [],
+        fail_message: .None,
+    }
+}
+
+pub fn MockPrinterState.set_status(mut state: MockPrinterState, status: PrinterStatusView) {
+    state.status = status.clone()
+}
+
+pub fn MockPrinterState.set_fail(mut state: MockPrinterState, message: Option<str>) {
+    state.fail_message = message.clone()
+}
+
+pub fn MockPrinterState.print_count(state: MockPrinterState) -> u64 {
+    state.prints.len()
+}
+
+pub fn MockPrinterState.print_bytes_at(state: MockPrinterState, i: u64) -> Vec<u8> {
+    state.prints.get_cloned(i) ?? Vec.new<u8>()
+}
+
+pub fn MockPrinterState.print_copies_at(state: MockPrinterState, i: u64) -> u32 {
+    state.copies_log.get(i) ?? 0
+}
+
+pub layer Printer.Mock(move state: std.sync.Shared<std.sync.Mutex<MockPrinterState>>): Printer {
+    fn status() -> PrinterStatusView {
+        state.with_mutex { s => s.status.clone() }
+    }
+
+    fn print_png(png: [u8], copies: u32, media_w: u64, feed_len: u64) -> () fails { PrintError } {
+        let failure = state.with_mutex { s => {
+            let msg: str = ""
+            if s.fail_message is .Some(message) { msg = message.clone() }
+            msg
+        } }
+        if failure.len() > 0 { fail PrintError.PrintFailed { message: failure } }
+        state.with_mutex { mut s => {
+            s.prints.push(png.to_vec())
+            s.copies_log.push(copies)
+        } }
+    }
+}

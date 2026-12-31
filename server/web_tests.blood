@@ -1,0 +1,135 @@
+namespace dymo.web
+
+priv fn test_label_png() -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = Vec.filled(1027 * 318 * 4, 255u8)
+    image.png_encode(image.Image { w: 1027, h: 318, pixels })?
+}
+
+priv fn response_bytes(resp: http.Response) -> Vec<u8> {
+    let view: [u8] = http.Body.as_bytes(resp.body)
+    view.to_vec()
+}
+
+priv fn response_text(resp: http.Response) -> str {
+    let bytes = response_bytes(resp)
+    std.text.from_utf8_lossy(bytes)
+}
+
+test "web API serves labels, jobs, printer status and static files" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        let td = std.r#test.TempDir.with_prefix("dymo-web")?
+        defer { std.r#test.TempDir.close_quiet(move td) }
+        let web_dir = td.join("web")?
+        std.sys.Fs.make_dir_all(web_dir)?
+        std.sys.Fs.write_atomic("${web_dir}/index.html", b"<html><title>DYMO</title></html>")?
+        let data_dir = td.join("data")?
+        let png = test_label_png()?
+        std.sys.Fs.make_dir_all(data_dir)?
+        let db_path = "${data_dir}/dymo.db"
+        let mock = std.sync.Shared.new_mutex(MockPrinterState.new())
+        defer std.sync.Shared.release_mutex(move mock)
+        provide { sql.sqlite.Open(db_path, .{}) } {
+            init_schema(data_dir)?
+        provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live, WebApp(web_dir) } {
+            let home = http.call(http.Method.Get, "/")
+            assert home.status == 200
+            assert response_text(home).contains("DYMO")
+
+            let config = http.call(http.Method.Get, "/api/config")
+            assert config.status == 200
+            let media: MediaConfig = std.json.decode_bytes<MediaConfig>(response_bytes(config))?
+            assert media.dpi == 300
+            assert media.presets.len() == 4
+            assert media.presets[0].width_mm == 27.0
+
+            let status = http.call(http.Method.Get, "/api/printer/status")
+            assert status.status == 200
+            let pstatus: PrinterStatusView = std.json.decode_bytes<PrinterStatusView>(response_bytes(status))?
+            assert pstatus.connected
+            assert pstatus.sku == "30252"
+
+            let bad_label = http.call(http.Method.Post, "/api/labels", "", "not json")
+            assert bad_label.status == 422
+
+            let created = http.call(http.Method.Post, "/api/labels", "", "{\"name\":\"My Label\",\"elements\":[]}")
+            assert created.status == 201
+            let meta: LabelMeta = std.json.decode_bytes<LabelMeta>(response_bytes(created))?
+            assert meta.id == 1
+            assert meta.name == "My Label"
+
+            let list = http.call(http.Method.Get, "/api/labels")
+            assert list.status == 200
+            let labels: Vec<LabelMeta> = std.json.decode_bytes<Vec<LabelMeta>>(response_bytes(list))?
+            assert labels.len() == 1
+            assert labels[0].name == "My Label"
+
+            let loaded = http.call(http.Method.Get, "/api/labels/1")
+            assert loaded.status == 200
+            assert response_text(loaded).contains("My Label")
+
+            let updated = http.call(http.Method.Put, "/api/labels/1", "", "{\"name\":\"Renamed\",\"elements\":[]}")
+            assert updated.status == 200
+            let meta2: LabelMeta = std.json.decode_bytes<LabelMeta>(response_bytes(updated))?
+            assert meta2.name == "Renamed"
+
+            let missing = http.call(http.Method.Get, "/api/labels/999")
+            assert missing.status == 404
+
+            let b64 = std.enc.base64_str(png, std.enc.Base64.Standard)
+            let submit_req = SubmitJobRequest {
+                name: "Web Job",
+                label_id: 1,
+                copies: 1,
+                width_mm: 27.0,
+                length_mm: 87.0,
+                png_base64: b64,
+            }
+            let job_body = std.json.encode(submit_req)
+            let submitted = http.call(http.Method.Post, "/api/jobs", "", job_body)
+            assert submitted.status == 202
+            let job: JobRecord = std.json.decode_bytes<JobRecord>(response_bytes(submitted))?
+            assert job.id == 1
+            assert job.status == "queued"
+
+            let jobs = http.call(http.Method.Get, "/api/jobs")
+            assert jobs.status == 200
+            let job_list: Vec<JobRecord> = std.json.decode_bytes<Vec<JobRecord>>(response_bytes(jobs))?
+            assert job_list.len() == 1
+
+            assert Backend.tick()
+            let finished = http.call(http.Method.Get, "/api/jobs/1")
+            assert finished.status == 200
+            let done: JobRecord = std.json.decode_bytes<JobRecord>(response_bytes(finished))?
+            assert done.status == "printed"
+
+            let preview = http.call(http.Method.Get, "/api/jobs/1/preview.png")
+            assert preview.status == 200
+            assert std.bytes.eq(response_bytes(preview), png)
+
+            let reprint = http.call(http.Method.Post, "/api/jobs/1/reprint", "", "")
+            assert reprint.status == 202
+            let copy: JobRecord = std.json.decode_bytes<JobRecord>(response_bytes(reprint))?
+            assert copy.id == 2
+            assert copy.status == "queued"
+
+            let cancel = http.call(http.Method.Post, "/api/jobs/2/cancel", "", "")
+            assert cancel.status == 200
+            let canceled: JobRecord = std.json.decode_bytes<JobRecord>(response_bytes(cancel))?
+            assert canceled.status == "canceled"
+
+            let retried = http.call(http.Method.Post, "/api/jobs/2/retry", "", "")
+            assert retried.status == 200
+            let retry_job: JobRecord = std.json.decode_bytes<JobRecord>(response_bytes(retried))?
+            assert retry_job.status == "queued"
+
+            let bad_job = http.call(http.Method.Post, "/api/jobs", "", "{\"name\":\"Bad\",\"png_base64\":\"bm90IGEgcG5n\"}")
+            assert bad_job.status == 422
+
+            let deleted = http.call(http.Method.Delete, "/api/labels/1")
+            assert deleted.status == 204
+            let gone = http.call(http.Method.Get, "/api/labels/1")
+            assert gone.status == 404
+        }
+        }
+    }
+}

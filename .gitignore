@@ -1,3 +1,8 @@
 # Build outputs
 /dymo-demo
+/dymo-server
+/dymo-demo-arm64
 *.o
+
+# Runtime data (SQLite database, labels, jobs)
+/data/

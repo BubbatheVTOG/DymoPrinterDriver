@@ -1,0 +1,67 @@
+/// Entry point for the DYMO LabelWriter web server.
+namespace dymo.web
+
+priv fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    let out: str = fallback.clone()
+    if std.sys.Env.var(name) is .Some(value) {
+        if value.len() > 0 { out = value }
+    }
+    out
+}
+
+priv fn env_port() -> u16 needs { std.sys.Env } {
+    let raw = std.sys.Env.var("DYMO_PORT") ?? "8080"
+    let parsed: Option<u64> = try std.num.parse_u64(raw)
+    let value = parsed ?? 8080
+    if value > 0 && value <= 65535 { value.to_u16() } else { 8080 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, dymo.Libusb } {
+        try {
+            let data_dir = env_or("DYMO_DATA_DIR", "data")
+            let web_dir = env_or("DYMO_WEB_DIR", "web")
+            let port = env_port()
+            std.sys.Fs.make_dir_all(data_dir)?
+            let db_path = "${data_dir}/dymo.db"
+            provide { sql.sqlite.Open(db_path, .{}) } {
+                init_schema(data_dir)?
+                provide { Printer.Live, Backend.Live, WebApp(web_dir) } {
+                    let options = http.ServeOptions {
+                        addr: http.ANY_ADDR,
+                        config: http.Config { max_body: 16_777_216 },
+                        tick_ms: Option.Some(200u64),
+                    }
+                    std.sys.Stdio.eprintln("DYMO web server listening on http://0.0.0.0:${port}")
+                    http.serve_with(port, options, |_ms: u64| -> http.TickAction {
+                        let _ = Backend.tick()
+                        http.TickAction.Continue
+                    })?
+                }
+            }
+            0
+        } catch {
+            BackendError.NotFound | BackendError.BadRequest { .. } | BackendError.Io { .. } => {
+                std.sys.Stdio.eprintln("dymo web: backend error")
+                1
+            },
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("dymo web: I/O error")
+                1
+            },
+            http.RouteConflict.Duplicate { .. } | http.RouteConflict.AmbiguousParam { .. }
+            | http.RouteConflict.AmbiguousAffix { .. } | http.RouteConflict.DuplicateRouteId { .. }
+            | http.RouteConflict.InvalidPattern { .. } | http.RouteConflict.BacktrackLimitExceeded { .. } => {
+                std.sys.Stdio.eprintln("dymo web: route conflict")
+                1
+            },
+            sql.Error.Connection | sql.Error.Busy | sql.Error.Timeout | sql.Error.UniqueViolation
+            | sql.Error.ForeignKeyViolation | sql.Error.Constraint | sql.Error.Syntax { .. }
+            | sql.Error.NotFound | sql.Error.Decode | sql.Error.Transaction
+            | sql.Error.MigrationMismatch { .. } | sql.Error.Usage | sql.Error.Internal => {
+                std.sys.Stdio.eprintln("dymo web: database error")
+                1
+            },
+        }
+    }
+}

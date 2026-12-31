@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f5f9">
+  <title>DYMO Studio</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="20" height="20"><rect x="4" y="7" width="24" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M10 16h12M10 21h7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M9 5h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+        </div>
+        <div class="brand-text">
+          <h1>DYMO Studio</h1>
+          <span>LabelWriter 550</span>
+        </div>
+      </div>
+
+      <div class="topbar-name">
+        <label class="name-input-wrap">
+          <span>Label name</span>
+          <input id="label-name" type="text" maxlength="200" value="Untitled Label" spellcheck="false" autocomplete="off">
+        </label>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="printer-pill" class="printer-pill" type="button" title="Printer status">
+          <span class="status-dot"></span>
+          <span id="printer-pill-text">Connecting…</span>
+        </button>
+        <button id="btn-new" class="btn btn-quiet" type="button">New</button>
+        <button id="btn-save" class="btn btn-quiet" type="button">Save</button>
+        <label class="copies-field">
+          <span>Copies</span>
+          <input id="copies" type="number" min="1" max="50" value="1" inputmode="numeric">
+        </label>
+        <button id="btn-print" class="btn btn-primary" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 9V3h12v6M6 18h12v3H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><rect x="3" y="9" width="18" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          Print
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="panel panel-left">
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>Elements</h2>
+          </div>
+          <div class="palette" id="palette">
+            <button class="palette-item" type="button" draggable="true" data-add="text">
+              <span class="palette-icon">T</span><span>Text</span>
+            </button>
+            <button class="palette-item" type="button" draggable="true" data-add="rect">
+              <span class="palette-icon"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="4" y="6" width="16" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span><span>Rectangle</span>
+            </button>
+            <button class="palette-item" type="button" draggable="true" data-add="ellipse">
+              <span class="palette-icon"><svg viewBox="0 0 24 24" width="18" height="18"><ellipse cx="12" cy="12" rx="8" ry="6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span><span>Ellipse</span>
+            </button>
+            <button class="palette-item" type="button" draggable="true" data-add="line">
+              <span class="palette-icon"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 17L20 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span>Line</span>
+            </button>
+            <button class="palette-item" type="button" data-add="image">
+              <span class="palette-icon"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span><span>Image</span>
+            </button>
+            <button class="palette-item" type="button" draggable="true" data-add="qr">
+              <span class="palette-icon"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M3 3h8v8H3zm2 2v4h4V5zM13 3h8v8h-8zm2 2v4h4V5zM3 13h8v8H3zm2 2v4h4v-4zM13 13h3v3h-3zm5 0h3v3h-3zm-5 5h3v3h-3zm5 0h3v3h-3zm-2 2h2v2h-2z"/></svg></span><span>QR code</span>
+            </button>
+          </div>
+          <p class="hint">Drag onto the label or click to add.</p>
+        </section>
+
+        <section class="panel-section grow">
+          <div class="section-head">
+            <h2>Saved labels</h2>
+            <button id="btn-refresh-labels" class="icon-btn" type="button" title="Refresh saved labels">↻</button>
+          </div>
+          <div id="label-list" class="label-list"></div>
+        </section>
+
+        <section class="panel-section size-section">
+          <div class="section-head"><h2>Label size</h2></div>
+          <label class="field">
+            <span>Preset</span>
+            <select id="size-preset"></select>
+          </label>
+          <div class="field-grid two">
+            <label class="field"><span>Width mm (across head)</span><input id="label-width" type="number" step="0.1" min="5" max="56"></label>
+            <label class="field"><span>Length mm</span><input id="label-length" type="number" step="0.1" min="10" max="200"></label>
+          </div>
+          <button id="btn-apply-size" class="btn btn-subtle full-width" type="button">Apply size</button>
+          <p class="hint" id="size-px-hint"></p>
+        </section>
+      </aside>
+
+      <section class="workspace">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <button id="btn-undo" class="tool-btn" type="button" title="Undo (Ctrl+Z)">Undo</button>
+            <button id="btn-redo" class="tool-btn" type="button" title="Redo (Ctrl+Shift+Z)">Redo</button>
+          </div>
+          <div class="toolbar-divider"></div>
+          <div class="toolbar-group">
+            <button id="btn-duplicate" class="tool-btn" type="button" title="Duplicate (Ctrl+D)">Duplicate</button>
+            <button id="btn-delete" class="tool-btn danger" type="button" title="Delete (Del)">Delete</button>
+          </div>
+          <div class="toolbar-spacer"></div>
+          <div class="label-chip" id="canvas-dims">87 × 27 mm · 1027 × 318 px</div>
+        </div>
+        <div class="canvas-scroll" id="canvas-scroll">
+          <div class="canvas-stage" id="canvas-stage">
+            <canvas id="editor-canvas" width="1027" height="318" aria-label="Label design canvas"></canvas>
+            <div class="canvas-caption">300 DPI print preview · drag elements to move · corner handles to resize</div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="panel panel-right">
+        <div class="tabs" role="tablist">
+          <button class="tab active" type="button" data-tab="design" role="tab">Design</button>
+          <button class="tab" type="button" data-tab="queue" role="tab">Queue <span id="queue-badge" class="badge">0</span></button>
+          <button class="tab" type="button" data-tab="printer" role="tab">Printer</button>
+        </div>
+        <div class="tab-body">
+          <div class="tab-pane active" id="tab-design">
+            <div id="inspector-empty" class="empty-state">
+              <div class="empty-icon">✦</div>
+              <p>Select an element to edit it, or drag something from the left.</p>
+            </div>
+            <div id="inspector" class="inspector hidden"></div>
+            <section class="layers-section">
+              <div class="section-head"><h2>Layers</h2><span class="muted" id="layer-count"></span></div>
+              <div id="layer-list" class="layer-list"></div>
+            </section>
+          </div>
+
+          <div class="tab-pane" id="tab-queue">
+            <div class="section-head">
+              <h2>Print queue</h2>
+              <button id="btn-refresh-jobs" class="icon-btn" type="button" title="Refresh queue">↻</button>
+            </div>
+            <div id="job-list" class="job-list"></div>
+          </div>
+
+          <div class="tab-pane" id="tab-printer">
+            <div class="section-head">
+              <h2>Printer status</h2>
+              <button id="btn-refresh-printer" class="icon-btn" type="button" title="Refresh printer status">↻</button>
+            </div>
+            <div id="printer-detail" class="printer-detail"></div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <input type="file" id="image-input" accept="image/*" hidden>
+  </div>
+  <script src="/qr.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

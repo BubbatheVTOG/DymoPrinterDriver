@@ -1,0 +1,245 @@
+/// HTTP API and static web application for the DYMO LabelWriter server.
+namespace dymo.web
+
+@derive(std.Json)
+pub struct MediaPreset {
+    pub name: str
+    pub width_mm: f64
+    pub length_mm: f64
+}
+
+@derive(std.Json)
+pub struct MediaConfig {
+    pub presets: Vec<MediaPreset> = [
+        MediaPreset { name: "Address 87 x 27 mm", width_mm: 27.0, length_mm: 87.0 },
+        MediaPreset { name: "Address 89 x 28 mm", width_mm: 28.0, length_mm: 89.0 },
+        MediaPreset { name: "Multi-purpose 56 x 32 mm", width_mm: 56.0, length_mm: 32.0 },
+        MediaPreset { name: "Return address 47 x 12 mm", width_mm: 12.0, length_mm: 47.0 },
+    ]
+    pub dpi: u64 = 300
+    pub min_width_mm: f64 = 5.0
+    pub max_width_mm: f64 = 56.0
+    pub min_length_mm: f64 = 10.0
+    pub max_length_mm: f64 = 200.0
+}
+
+@derive(std.Json)
+pub struct SubmitJobRequest {
+    pub name: str = ""
+    pub label_id: u64 = 0
+    pub copies: u32 = 1
+    pub width_mm: f64 = 27.0
+    pub length_mm: f64 = 87.0
+    pub png_base64: str
+}
+
+priv fn error_response(status: u16, message: str) -> http.Response {
+    http.Response.error_json(status, "error", message)
+}
+
+priv fn backend_response(err: BackendError) -> http.Response {
+    http.Response.error_json(err.status_code(), "error", err.message())
+}
+
+priv fn parse_id(req: http.Request) -> Option<u64> {
+    match req.param(0) {
+        .None => .None,
+        .Some(raw) => {
+            let parsed: Option<u64> = try std.num.parse_u64(raw)
+            parsed
+        },
+    }
+}
+
+priv fn serve_static(web_dir: str, file: str, req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let root = std.path.OsPath.from_str(web_dir)
+    http.serve_file(root, file, req)
+}
+
+priv fn list_labels_resp() -> http.Response needs { Backend } {
+    http.Response.json(200, Backend.list_labels())
+}
+
+priv fn create_label_resp(body: [u8]) -> http.Response needs { Backend } {
+    let result: Result<LabelMeta, BackendError> = try Backend.create_label(body)
+    match result {
+        .Ok(meta) => http.Response.json(201, meta),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn update_label_resp(id: u64, body: [u8]) -> http.Response needs { Backend } {
+    let result: Result<LabelMeta, BackendError> = try Backend.update_label(id, body)
+    match result {
+        .Ok(meta) => http.Response.json(200, meta),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn get_label_resp(id: u64) -> http.Response needs { Backend } {
+    let result: Result<Vec<u8>, BackendError> = try Backend.get_label_body(id)
+    match result {
+        .Ok(body) => http.Response.bytes(200, body).with_content_type("application/json"),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn delete_label_resp(id: u64) -> http.Response needs { Backend } {
+    let result: Result<(), BackendError> = try Backend.delete_label(id)
+    match result {
+        .Ok(()) => http.Response.no_content(),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn list_jobs_resp() -> http.Response needs { Backend } {
+    http.Response.json(200, Backend.list_jobs())
+}
+
+priv fn get_job_resp(id: u64) -> http.Response needs { Backend } {
+    let result: Result<JobRecord, BackendError> = try Backend.get_job(id)
+    match result {
+        .Ok(job) => http.Response.json(200, job),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn get_job_png_resp(id: u64) -> http.Response needs { Backend } {
+    let result: Result<Vec<u8>, BackendError> = try Backend.get_job_png(id)
+    match result {
+        .Ok(png) => http.Response.bytes(200, png).with_content_type("image/png"),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn submit_job_resp(body: [u8]) -> http.Response needs { Backend } {
+    let parsed = try { std.json.decode_bytes<SubmitJobRequest>(body)? } catch {
+        std.json.Bad { .. } => return error_response(422, "invalid job JSON"),
+    }
+    let png = try {
+        std.enc.base64_decode_vec(std.bytes.of_str(parsed.png_base64), std.enc.Base64.Standard)?
+    } catch {
+        std.Malformed { .. } => return error_response(422, "png_base64 is not valid base64"),
+    }
+    let result: Result<JobRecord, BackendError> = try Backend.submit_job(
+        parsed.name,
+        parsed.label_id,
+        parsed.copies,
+        parsed.width_mm,
+        parsed.length_mm,
+        png,
+    )
+    match result {
+        .Ok(job) => http.Response.json(202, job),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn cancel_job_resp(id: u64) -> http.Response needs { Backend } {
+    let result: Result<JobRecord, BackendError> = try Backend.cancel_job(id)
+    match result {
+        .Ok(job) => http.Response.json(200, job),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn retry_job_resp(id: u64) -> http.Response needs { Backend } {
+    let result: Result<JobRecord, BackendError> = try Backend.retry_job(id)
+    match result {
+        .Ok(job) => http.Response.json(200, job),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn reprint_job_resp(id: u64) -> http.Response needs { Backend } {
+    let result: Result<JobRecord, BackendError> = try Backend.reprint_job(id)
+    match result {
+        .Ok(job) => http.Response.json(202, job),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn delete_job_resp(id: u64) -> http.Response needs { Backend } {
+    let result: Result<(), BackendError> = try Backend.delete_job(id)
+    match result {
+        .Ok(()) => http.Response.no_content(),
+        .Err(e) => backend_response(e),
+    }
+}
+
+pub layer WebApp(move web_dir: str): http.App needs { Backend, std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/", 0)?
+        b.add(http.Method.Get, "/app.js", 1)?
+        b.add(http.Method.Get, "/style.css", 2)?
+        b.add(http.Method.Get, "/qr.js", 3)?
+        b.add(http.Method.Get, "/api/config", 4)?
+        b.add(http.Method.Get, "/api/printer/status", 5)?
+        b.add(http.Method.Get, "/api/labels", 6)?
+        b.add(http.Method.Post, "/api/labels", 7)?
+        b.add(http.Method.Get, "/api/labels/{id}", 8)?
+        b.add(http.Method.Put, "/api/labels/{id}", 9)?
+        b.add(http.Method.Delete, "/api/labels/{id}", 10)?
+        b.add(http.Method.Get, "/api/jobs", 11)?
+        b.add(http.Method.Post, "/api/jobs", 12)?
+        b.add(http.Method.Get, "/api/jobs/{id}", 13)?
+        b.add(http.Method.Get, "/api/jobs/{id}/preview.png", 14)?
+        b.add(http.Method.Post, "/api/jobs/{id}/cancel", 15)?
+        b.add(http.Method.Post, "/api/jobs/{id}/retry", 16)?
+        b.add(http.Method.Post, "/api/jobs/{id}/reprint", 17)?
+        b.add(http.Method.Delete, "/api/jobs/{id}", 18)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        match req.route_id {
+            0 => serve_static(web_dir, "index.html", req),
+            1 => serve_static(web_dir, "app.js", req),
+            2 => serve_static(web_dir, "style.css", req),
+            3 => serve_static(web_dir, "qr.js", req),
+            4 => http.Response.json(200, MediaConfig {}),
+            5 => http.Response.json(200, Backend.printer_status()),
+            6 => list_labels_resp(),
+            7 => create_label_resp(http.Request.body_bytes(req)),
+            8 => match parse_id(req) {
+                .Some(id) => get_label_resp(id),
+                .None => error_response(400, "invalid label id"),
+            },
+            9 => match parse_id(req) {
+                .Some(id) => update_label_resp(id, http.Request.body_bytes(req)),
+                .None => error_response(400, "invalid label id"),
+            },
+            10 => match parse_id(req) {
+                .Some(id) => delete_label_resp(id),
+                .None => error_response(400, "invalid label id"),
+            },
+            11 => list_jobs_resp(),
+            12 => submit_job_resp(http.Request.body_bytes(req)),
+            13 => match parse_id(req) {
+                .Some(id) => get_job_resp(id),
+                .None => error_response(400, "invalid job id"),
+            },
+            14 => match parse_id(req) {
+                .Some(id) => get_job_png_resp(id),
+                .None => error_response(400, "invalid job id"),
+            },
+            15 => match parse_id(req) {
+                .Some(id) => cancel_job_resp(id),
+                .None => error_response(400, "invalid job id"),
+            },
+            16 => match parse_id(req) {
+                .Some(id) => retry_job_resp(id),
+                .None => error_response(400, "invalid job id"),
+            },
+            17 => match parse_id(req) {
+                .Some(id) => reprint_job_resp(id),
+                .None => error_response(400, "invalid job id"),
+            },
+            18 => match parse_id(req) {
+                .Some(id) => delete_job_resp(id),
+                .None => error_response(400, "invalid job id"),
+            },
+            _ => http.Response.status(404),
+        }
+    }
+}
