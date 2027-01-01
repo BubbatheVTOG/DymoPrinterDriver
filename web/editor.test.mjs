@@ -8,6 +8,7 @@ require('./geometry.js');
 require('./templates.js');
 require('./io.js');
 require('./rulers.js');
+require('./qr.js');
 
 const M = globalThis.DymoModel;
 const G = globalThis.DymoGeometry;
@@ -80,6 +81,48 @@ test('templates build usable designs and calibration pattern', () => {
   assert.equal(cal.length_mm, 32);
   const compact = T.buildCalibration(12, 47);
   assert.ok(compact.elements.length > 0);
+});
+
+test('template layouts stay in bounds, avoid QR collisions and keep QR density', () => {
+  for (const tpl of T.list()) {
+    if (tpl.id === 'calibration') continue;
+    const design = T.build(tpl.id, { width_mm: 27, length_mm: 87 });
+    const dims = M.designDims(design);
+    const match = /(\d+(?:\.\d+)?) × (\d+(?:\.\d+)?) mm$/.exec(tpl.name);
+    assert.ok(match, `${tpl.id} name should include length × width`);
+    assert.equal(Number(match[1]), design.length_mm, `${tpl.id} length mismatch`);
+    assert.equal(Number(match[2]), design.width_mm, `${tpl.id} width mismatch`);
+    const ids = new Set();
+    for (const el of design.elements) {
+      assert.ok(!ids.has(el.id), `${tpl.id} duplicate element id ${el.id}`);
+      ids.add(el.id);
+      if (el.type === 'line') {
+        for (const v of [el.x1, el.x2]) assert.ok(v >= 0 && v <= dims.w, `${tpl.id}/${el.id} line x out of bounds`);
+        for (const v of [el.y1, el.y2]) assert.ok(v >= 0 && v <= dims.h, `${tpl.id}/${el.id} line y out of bounds`);
+      } else if (el.type === 'text') {
+        const width = String(el.text).length * el.fontSize * (el.bold ? 0.65 : 0.60);
+        const height = el.fontSize * 1.18;
+        assert.ok(el.x >= 0 && el.y >= 0, `${tpl.id}/${el.id} starts outside label`);
+        assert.ok(el.x + width <= dims.w + 1, `${tpl.id}/${el.id} text exceeds label width`);
+        assert.ok(el.y + height <= dims.h + 1, `${tpl.id}/${el.id} text exceeds label height`);
+        for (const qr of design.elements.filter((item) => item.type === 'qr')) {
+          const overlapsV = el.y < qr.y + qr.h && el.y + height > qr.y;
+          if (overlapsV) {
+            assert.ok(el.x + width <= qr.x - 8, `${tpl.id}/${el.id} overlaps QR ${qr.id}`);
+          }
+        }
+      } else if (el.type === 'qr') {
+        assert.ok(el.x >= 0 && el.y >= 0 && el.x + el.w <= dims.w + 1 && el.y + el.h <= dims.h + 1, `${tpl.id}/${el.id} QR out of bounds`);
+        if ((el.qrType || 'text') === 'text') {
+          const enc = globalThis.QRCodeGen.encode(el.data || '', el.ecl || 'M');
+          const modulePx = Math.floor(Math.min(el.w, el.h) / (enc.size + 8));
+          assert.ok(modulePx >= 4, `${tpl.id}/${el.id} QR module density ${modulePx}px < 4px`);
+        }
+      } else {
+        assert.ok(el.x >= 0 && el.y >= 0 && el.x + el.w <= dims.w + 1 && el.y + el.h <= dims.h + 1, `${tpl.id}/${el.id} shape out of bounds`);
+      }
+    }
+  }
 });
 
 test('IO helpers sanitize filenames and decode data URLs', async () => {

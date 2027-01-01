@@ -177,9 +177,11 @@ blood run dymo.main -- print "HELLO"
   with visible guides; millimeter rulers; safe-area margin overlay; layer
   hide/lock controls; right-click/touch context menu; clipboard copy/cut/paste
   (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`); select all (`Ctrl+A`).
-- **Starter templates** — address, return address, 5XL shipping, guest Wi-Fi,
-  asset tag, cable label, name badge, and calibration pattern, each using the
-  matching label dimensions.
+- **Starter templates** — 22 layouts plus the calibration pattern: address,
+  return address, 5XL shipping, guest Wi-Fi, asset/bin/shelf labels, mailing,
+  pantry, use-by, charger, visitor badge, inspection, moving box, garden tag,
+  binder spine, price/gift/library/warning labels, and more, each using matching
+  label dimensions.
 - **Design files and drafts** — export/import label JSON, export a 300 DPI PNG,
   and autosave unsaved work to browser storage with recovery after reload.
 - **Print calibration** — the Printer tab can queue a generated calibration

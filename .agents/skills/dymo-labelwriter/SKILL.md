@@ -82,3 +82,9 @@ Static companion checks: `for f in web/*.js; do node --check "$f" || exit 1; don
 - Frontend: `for f in web/*.js; do node --check "$f" || exit 1; done`; exercise via headless Chromium/API when changing UI; verify no JS exceptions.
 - Cross-build: `BLOOD_CPU=generic blood build --target linux-arm64 -o /tmp/dymo-server-arm64` with an aarch64 glibc+libusb sysroot; Pi Zero 2 W needs 64-bit OS and `BLOOD_CPU=generic`.
 - Cleanup: remove temporary test data, binaries and probes before finishing; never commit `data/`, binaries, or credentials.
+
+## Related skills
+
+- `dymo-ui-qa` — headless Chromium/CDP UI checks and screenshot workflow.
+- `dymo-label-design` — template/layout geometry, safe-margin and QR-density rules.
+- `dymo-pi-deploy` — Raspberry Pi Zero 2 W cross-build/deploy/runbook.
