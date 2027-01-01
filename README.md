@@ -302,8 +302,9 @@ Errors are typed and carry context (operation, actual vs expected): driver
 and JSON/base64 parse errors with byte offset. Maintainer workflows live in
 `.agents/skills/`: `dymo-labelwriter` (architecture and debugging),
 `dymo-ui-qa` (headless Chromium/CDP checks), `dymo-label-design` (template
-geometry and QR rules), and `dymo-pi-deploy` (Raspberry Pi Zero 2 W cross-build
-and deployment), alongside root `AGENTS.md`.
+geometry and QR rules), `dymo-api-docs` (OpenAPI/API/WebMCP contract updates),
+and `dymo-pi-deploy` (Raspberry Pi Zero 2 W cross-build and deployment),
+alongside root `AGENTS.md`.
 
 ## Persistence
 

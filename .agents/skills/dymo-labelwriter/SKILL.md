@@ -92,5 +92,5 @@ Static companion checks: `for f in web/*.js; do node --check "$f" || exit 1; don
 ## Agent interfaces
 
 - `web/webmcp.js` registers structured browser-agent tools via `window.toolManager` (new shape) or `document/navigator.modelContext` (Chrome early preview). All tools call the shared `window.DymoStudio` service boundary so the visible UI stays in sync.
-- `web/openapi.json` is the HTTP API contract; `/docs` serves the self-contained API docs page. Add new API routes to both the spec/docs and `server/web_tests.blood`.
+- `web/openapi.json` is the HTTP API contract; `/docs` serves the self-contained API docs page. Add new API routes to both the spec/docs and `server/web_tests.blood`. See the `dymo-api-docs` skill for the full update checklist.
 - Consequential tools (print/delete/new/apply template) use WebMCP annotations and/or user confirmation; read-only tools use `readOnlyHint` / `effectHint: none`.
