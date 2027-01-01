@@ -402,21 +402,35 @@
     return M.fitDesignToSize(natural, Number(dims.width_mm), Number(dims.length_mm));
   }
 
+  const naturalCache = new Map();
+  function cloneDesign(design) {
+    return JSON.parse(JSON.stringify(design));
+  }
+  function naturalFor(item) {
+    if (!naturalCache.has(item.id)) naturalCache.set(item.id, item.build());
+    return naturalCache.get(item.id);
+  }
+
   root.DymoTemplates = {
-    list: () => LIST.map(({ id, name }) => ({ id, name })),
+    list: () => LIST.map((item) => {
+      if (item.id === 'calibration') return { id: item.id, name: item.name };
+      const natural = naturalFor(item);
+      return { id: item.id, name: item.name, width_mm: natural.width_mm, length_mm: natural.length_mm };
+    }),
     build(id, dims) {
       const item = LIST.find((t) => t.id === id);
       if (!item) return null;
       if (id === 'calibration') {
         return buildCalibration(dims && dims.width_mm ? dims.width_mm : 27, dims && dims.length_mm ? dims.length_mm : 87);
       }
-      return item.build();
+      return cloneDesign(naturalFor(item));
     },
     buildForSize,
     isCompatible(id, dims) {
       if (id === 'calibration') return true;
-      const natural = root.DymoTemplates.build(id);
-      return !!(natural && dims && M.sizesCompatible(natural, dims));
+      const item = LIST.find((t) => t.id === id);
+      if (!item || !dims) return false;
+      return M.sizesCompatible(naturalFor(item), dims);
     },
     buildCalibration,
   };

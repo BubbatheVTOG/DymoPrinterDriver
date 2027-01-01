@@ -83,10 +83,11 @@
 
         <section class="panel-section" id="section-templates">
           <div class="section-head"><h2>Templates</h2></div>
-          <label class="field">
+          <label class="field template-native hidden">
             <span>Starter layout</span>
             <select id="template-select"></select>
           </label>
+          <div id="template-gallery" class="template-gallery" role="group" aria-label="Label templates"></div>
           <button id="btn-apply-template" class="btn btn-subtle full-width" type="button">Use template</button>
         </section>
 
@@ -150,6 +151,7 @@
             <button id="btn-toggle-snap" class="tool-btn desktop-only toggle active" type="button" aria-pressed="true" title="Snap to guides">Snap</button>
             <button id="btn-toggle-rulers" class="tool-btn desktop-only toggle active" type="button" aria-pressed="true" title="Show rulers">Rulers</button>
             <button id="btn-toggle-margins" class="tool-btn desktop-only toggle active" type="button" aria-pressed="true" title="Show safe margins">Safe area</button>
+            <button id="btn-toggle-preview" class="tool-btn desktop-only toggle" type="button" aria-pressed="false" title="Clean print preview">Preview</button>
           </div>
           <div class="toolbar-spacer"></div>
           <div class="zoom-field">
@@ -174,6 +176,11 @@
         <div id="place-hint" class="place-hint hidden">
           <span id="place-hint-text" role="status" aria-live="polite">Tap the label to place</span>
           <button id="btn-cancel-place" class="btn btn-quiet btn-small" type="button">Cancel</button>
+        </div>
+        <div id="drag-readout" class="drag-readout hidden" aria-hidden="true"></div>
+        <div id="preview-banner" class="preview-banner hidden">
+          <span>Clean print preview</span>
+          <button id="btn-exit-preview" class="btn btn-quiet btn-small" type="button">Exit preview</button>
         </div>
       </section>
 
@@ -218,6 +225,7 @@
                 <button id="m-btn-snap" class="btn btn-quiet toggle-btn" type="button" aria-pressed="true">Snap</button>
                 <button id="m-btn-rulers" class="btn btn-quiet toggle-btn" type="button" aria-pressed="true">Rulers</button>
                 <button id="m-btn-margins" class="btn btn-quiet toggle-btn" type="button" aria-pressed="true">Safe area</button>
+                <button id="m-btn-preview" class="btn btn-quiet toggle-btn" type="button" aria-pressed="false">Preview</button>
               </div>
             </div>
             <section class="layers-section">
@@ -278,6 +286,9 @@
     <input type="file" id="import-input" accept=".json,application/json" hidden>
   </div>
   <script src="/qr.js"></script>
+  <script src="/ui.js"></script>
+  <script src="/api.js"></script>
+  <script src="/draft.js"></script>
   <script src="/model.js"></script>
   <script src="/geometry.js"></script>
   <script src="/templates.js"></script>

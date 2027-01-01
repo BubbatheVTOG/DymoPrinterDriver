@@ -12,6 +12,9 @@
   const IO = window.DymoIO;
   const Rulers = window.DymoRulers;
   const View = window.DymoView;
+  const { h, fieldComponent, grid, button, fmtTime, fmtNumber, icon } = window.DymoUI;
+  const api = window.DymoApi.request;
+  const Draft = window.DymoDraft;
 
   const state = {
     config: {
@@ -39,6 +42,7 @@
     pasteCount: 0,
     showRulers: true,
     showMargins: true,
+    printPreview: false,
     snapGuides: null,
     marquee: null,
     pendingPlaceType: null,
@@ -76,124 +80,6 @@
   const activeTouchPoints = new Map();
   let pinchGesture = null;
 
-  function h(tag, attrs, ...children) {
-    const node = document.createElement(tag);
-    if (attrs) {
-      for (const [key, value] of Object.entries(attrs)) {
-        if (value == null || value === false) continue;
-        if (key === 'class') node.className = value;
-        else if (key === 'dataset') Object.assign(node.dataset, value);
-        else if (key === 'style' && typeof value === 'object') Object.assign(node.style, value);
-        else if (key === 'text') node.textContent = value;
-        else if (key === 'checked' || key === 'disabled' || key === 'selected') node[key] = !!value;
-        else if (key === 'value') node.value = value;
-        else node.setAttribute(key, String(value));
-      }
-    }
-    appendChildren(node, children);
-    return node;
-  }
-
-  function appendChildren(node, children) {
-    for (const child of children) {
-      if (child == null || child === false) continue;
-      if (Array.isArray(child)) appendChildren(node, child);
-      else if (child instanceof Node) node.appendChild(child);
-      else node.appendChild(document.createTextNode(String(child)));
-    }
-  }
-
-  function fieldComponent(label, prop, value, opts = {}) {
-    const type = opts.type || 'number';
-    const attrs = { 'data-prop': prop };
-    if (opts.min != null) attrs.min = opts.min;
-    if (opts.max != null) attrs.max = opts.max;
-    if (opts.step != null) attrs.step = opts.step;
-    if (type === 'textarea') {
-      const control = h('textarea', { ...attrs, rows: opts.rows || 3 });
-      control.value = value == null ? '' : String(value);
-      return h('label', { class: 'field field-wide' }, h('span', {}, label), control);
-    }
-    if (type === 'select') {
-      const control = h('select', attrs);
-      for (const [v, l] of opts.options) control.appendChild(h('option', { value: v }, l));
-      control.value = String(value);
-      return h('label', { class: 'field' }, h('span', {}, label), control);
-    }
-    if (type === 'checkbox') {
-      return h('label', { class: 'field field-inline' },
-        h('input', { ...attrs, type: 'checkbox', checked: !!value }),
-        h('span', {}, label));
-    }
-    const control = h('input', { ...attrs, type });
-    control.value = value == null ? '' : String(value);
-    return h('label', { class: 'field' }, h('span', {}, label), control);
-  }
-
-  function grid(className, children) {
-    return h('div', { class: className }, children);
-  }
-
-  function button(text, attrs = {}) {
-    return h('button', { type: 'button', ...attrs }, text);
-  }
-
-  function fmtTime(ms) {
-    if (!ms) return '—';
-    const d = new Date(ms);
-    const now = Date.now();
-    const diff = Math.max(0, now - d.getTime());
-    if (diff < 60000) return 'just now';
-    if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-    if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  }
-
-  async function api(method, path, body, retried = false) {
-    const init = { method, headers: {} };
-    const token = window.localStorage.getItem('dymoApiToken') || '';
-    if (token) init.headers['Authorization'] = `Bearer ${token}`;
-    if (body !== undefined) {
-      init.headers['Content-Type'] = 'application/json';
-      init.body = typeof body === 'string' ? body : JSON.stringify(body);
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    init.signal = controller.signal;
-    let resp;
-    let text = '';
-    try {
-      resp = await fetch(path, init);
-      text = await resp.text();
-    } catch (err) {
-      if (err && err.name === 'AbortError') throw new Error('Request timed out after 10s');
-      throw new Error('Server unreachable');
-    } finally {
-      clearTimeout(timer);
-    }
-    if (resp.status === 401 && !retried) {
-      const entered = window.prompt('This server requires an access token (DYMO_API_TOKEN):');
-      if (entered && entered.trim()) {
-        window.localStorage.setItem('dymoApiToken', entered.trim());
-        return api(method, path, body, true);
-      }
-      throw new Error('Access token required');
-    }
-    if (!resp.ok) {
-      let message = resp.statusText || 'Request failed';
-      if (text) {
-        try {
-          const data = JSON.parse(text);
-          if (data && data.message) message = data.message;
-        } catch { /* ignore */ }
-      }
-      throw new Error(message);
-    }
-    if (resp.status === 204) return null;
-    if (!text) return null;
-    try { return JSON.parse(text); } catch { return text; }
-  }
-
   function toast(message, kind) {
     const el = $('toast');
     el.textContent = message;
@@ -226,6 +112,15 @@
     updateDirtyIndicator();
   }
 
+  function refreshEditor(opts = {}) {
+    const { draw = true, inspector = true, layers = true, toolbar = true, dirty = true } = opts;
+    if (draw) drawEditor();
+    if (inspector) renderInspector();
+    if (layers) renderLayers();
+    if (toolbar) updateToolbar();
+    if (dirty) updateDirtyIndicator();
+  }
+
   function beginFieldEdit() {
     if (state.fieldBefore == null) state.fieldBefore = snapshotDesign();
   }
@@ -239,6 +134,8 @@
   }
 
   function applyDesignReplacement(design) {
+    state.qrCache.clear();
+    state.imageCache.clear();
     state.design = sanitizeDesign(design);
     state.savedSnapshot = snapshotDesign();
     state.undo = [];
@@ -273,6 +170,7 @@
 
   function setSelectedIds(ids) {
     state.selectedIds = Array.from(new Set(ids.filter(Boolean)));
+    scheduleRulerDraw();
   }
 
   function groupMemberIds(el) {
@@ -360,6 +258,7 @@
         entry = { ok: false, error: err && err.message ? err.message : 'QR error' };
       }
       state.qrCache.set(key, entry);
+      while (state.qrCache.size > 200) state.qrCache.delete(state.qrCache.keys().next().value);
     }
     c.save();
     const whiteX = Math.round(el.x);
@@ -409,6 +308,17 @@
     c.restore();
   }
 
+  function cacheImage(src, img) {
+    state.imageCache.set(src, img);
+    const referenced = new Set(state.design.elements.filter((el) => el.type === 'image' && el.data).map((el) => el.data));
+    const cap = Math.max(24, referenced.size + 4);
+    while (state.imageCache.size > cap) {
+      const oldest = state.imageCache.keys().next().value;
+      if (referenced.has(oldest)) break;
+      state.imageCache.delete(oldest);
+    }
+  }
+
   function ensureImage(src) {
     if (!src) return null;
     let img = state.imageCache.get(src);
@@ -418,7 +328,7 @@
       img.onload = () => { drawEditor(); };
       img.onerror = () => { drawEditor(); };
       img.src = src;
-      state.imageCache.set(src, img);
+      cacheImage(src, img);
     }
     return img;
   }
@@ -435,7 +345,7 @@
         img.decoding = 'async';
         img.onload = () => drawEditor();
         img.src = src;
-        state.imageCache.set(src, img);
+        cacheImage(src, img);
       }
       if (img.complete) {
         if (img.naturalWidth > 0) resolve(img);
@@ -693,10 +603,30 @@
     });
   }
 
+  let drawFrame = 0;
+  let rulerFrame = 0;
+  function scheduleRulerDraw() {
+    if (rulerFrame || pinchGesture || state.printPreview) return;
+    rulerFrame = requestAnimationFrame(() => {
+      rulerFrame = 0;
+      if (!pinchGesture && !state.printPreview) updateRulers();
+    });
+  }
+  function scheduleDraw() {
+    if (drawFrame) return;
+    drawFrame = requestAnimationFrame(() => {
+      drawFrame = 0;
+      drawEditor();
+    });
+  }
+  function flushScheduledDraw() {
+    if (drawFrame) { cancelAnimationFrame(drawFrame); drawFrame = 0; }
+  }
+
   function drawSelection(c, el, opts = {}) {
     const b = elementBounds(el);
     const handles = opts.handles !== false;
-    const ui = selectionStyle();
+    const ui = opts.style || selectionStyle();
     c.save();
     if (opts.group) c.strokeStyle = '#0f9f6e';
     else c.strokeStyle = el.locked ? '#6b7280' : '#4f46e5';
@@ -727,16 +657,24 @@
     ctx.clearRect(0, 0, dims.w, dims.h);
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, dims.w, dims.h);
+    if (state.printPreview) {
+      for (const el of state.design.elements) {
+        if (el.visible !== false) drawElement(ctx, el);
+      }
+      return;
+    }
     drawGrid(ctx, dims);
     if (state.showMargins) drawSafeMargins(ctx, dims);
     for (const el of state.design.elements) {
       if (el.visible !== false) drawElement(ctx, el);
     }
     const sel = selectedElements().filter((el) => el.visible !== false);
-    for (const el of sel) drawSelection(ctx, el, { handles: sel.length === 1 && !el.locked });
-    if (sel.length > 1) drawGroupSelection(ctx, sel);
+    const selStyle = sel.length ? selectionStyle() : null;
+    for (const el of sel) drawSelection(ctx, el, { handles: sel.length === 1 && !el.locked, style: selStyle });
+    if (sel.length > 1) drawGroupSelection(ctx, sel, selStyle);
     if (state.snapGuides) drawSnapGuides(ctx);
     if (state.marquee) drawMarquee(ctx);
+    scheduleRulerDraw();
   }
 
   function drawSafeMargins(c, dims) {
@@ -759,10 +697,10 @@
     c.restore();
   }
 
-  function drawGroupSelection(c, elements) {
+  function drawGroupSelection(c, elements, style) {
     const b = selectionBounds(elements);
     if (!b) return;
-    const ui = selectionStyle();
+    const ui = style || selectionStyle();
     const inset = ui.inset + 2;
     c.save();
     c.strokeStyle = '#0f9f6e';
@@ -823,7 +761,8 @@
     _metricCtx = prev;
     if (editor) {
       const sel = selectedElements();
-      for (const el of sel) if (el.visible !== false) drawSelection(c, el, { handles: sel.length === 1 && !el.locked });
+      const selStyle = sel.length ? selectionStyle() : null;
+      for (const el of sel) if (el.visible !== false) drawSelection(c, el, { handles: sel.length === 1 && !el.locked, style: selStyle });
     }
   }
 
@@ -857,7 +796,7 @@
     if (state.zoom === 'fit') {
       const scale = Math.min(1, availW / Math.max(1, canvas.width), availH / Math.max(1, canvas.height));
       setCanvasWidth(canvas.width * scale);
-      requestAnimationFrame(updateRulers);
+      if (!pinchGesture) requestAnimationFrame(updateRulers);
       return;
     }
     const pct = Number(state.zoom) || 100;
@@ -865,7 +804,7 @@
     const height = canvas.height * pct / 100;
     setCanvasWidth(width);
     if (width > availW + 1 || height > availH + 1) scroll.classList.add('zoomed');
-    requestAnimationFrame(updateRulers);
+    if (!pinchGesture) requestAnimationFrame(updateRulers);
   }
 
   function zoomPercent() {
@@ -916,8 +855,18 @@
     const cssW = Math.round(rect.width);
     const cssH = Math.round(rect.height);
     if (cssW < 2 || cssH < 2) return;
-    Rulers.drawHorizontal($('ruler-h'), Number(state.design.length_mm) || 1, cssW, 22);
-    Rulers.drawVertical($('ruler-v'), Number(state.design.width_mm) || 1, 26, cssH);
+    let hSpan = null;
+    let vSpan = null;
+    if (!state.printPreview && !pinchGesture) {
+      const selected = selectedElements().filter((el) => el.visible !== false);
+      if (selected.length) {
+        const b = selectionBounds(selected);
+        hSpan = { start: b.x / PX_PER_MM, end: (b.x + b.w) / PX_PER_MM };
+        vSpan = { start: b.y / PX_PER_MM, end: (b.y + b.h) / PX_PER_MM };
+      }
+    }
+    Rulers.drawHorizontal($('ruler-h'), Number(state.design.length_mm) || 1, cssW, 22, hSpan);
+    Rulers.drawVertical($('ruler-v'), Number(state.design.width_mm) || 1, 26, cssH, vSpan);
   }
 
   function updateResponsiveCopy() {
@@ -928,9 +877,11 @@
     $('inspector-empty-text').textContent = mobile
       ? 'Tap an element on the label to edit it, or add one from Add.'
       : 'Select an element to edit it, or drag something from the left.';
-    $('canvas-caption').textContent = mobile
-      ? '300 DPI print preview · drag empty space to pan · tap Edit for properties'
-      : '300 DPI print preview · drag to move · Shift-drag marquee · right-click actions';
+    $('canvas-caption').textContent = state.printPreview
+      ? 'Clean print preview · guides hidden · exit preview to edit'
+      : mobile
+        ? '300 DPI print preview · drag empty space to pan · tap Edit for properties'
+        : '300 DPI print preview · drag to move · Shift-drag marquee · right-click actions';
   }
 
   // ---- Element creation and editing ----------------------------------------
@@ -1007,11 +958,7 @@
     d.elements.push(el);
     setSelectedIds([el.id]);
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
   }
 
   function selectedUnlockedElements() {
@@ -1028,11 +975,7 @@
     state.design.elements = state.design.elements.filter((e) => !removeIds.has(e.id));
     setSelectedIds(state.selectedIds.filter((id) => !removeIds.has(id)));
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
     if (removable.length !== selected.length) toast('Locked elements were kept');
   }
 
@@ -1044,11 +987,7 @@
     state.design.elements.push(...copies);
     setSelectedIds(copies.map((el) => el.id));
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
   }
 
   function moveLayer(id, dir) {
@@ -1182,9 +1121,7 @@
       }
     }
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    updateDirtyIndicator();
+    refreshEditor({ layers: false });
   }
 
   function alignSelected(mode) {
@@ -1193,9 +1130,7 @@
     const before = snapshotDesign();
     Geometry.alignElements(list, elementAABB, mode);
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    updateDirtyIndicator();
+    refreshEditor({ layers: false });
   }
 
   function nudgeSelected(dx, dy) {
@@ -1204,9 +1139,7 @@
     const before = snapshotDesign();
     for (const el of list) Geometry.shiftElement(el, dx, dy);
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    updateDirtyIndicator();
+    refreshEditor({ layers: false });
   }
 
   function toggleLayerVisible(id) {
@@ -1215,11 +1148,7 @@
     const before = snapshotDesign();
     el.visible = el.visible === false;
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
   }
 
   function toggleLayerLock(id) {
@@ -1228,11 +1157,7 @@
     const before = snapshotDesign();
     el.locked = !el.locked;
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
   }
 
   function copySelected() {
@@ -1260,11 +1185,7 @@
     state.design.elements.push(...copies);
     setSelectedIds(copies.map((el) => el.id));
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
     toast(`Pasted ${copies.length} element${copies.length === 1 ? '' : 's'}`);
   }
 
@@ -1274,11 +1195,7 @@
     const before = snapshotDesign();
     for (const el of list) el.visible = !hidden;
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
     if (hidden) toast(`Hidden ${list.length} element${list.length === 1 ? '' : 's'} — use Layers to show`);
   }
 
@@ -1288,11 +1205,7 @@
     const before = snapshotDesign();
     for (const el of hidden) el.visible = true;
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
     toast(`Shown ${hidden.length} hidden element${hidden.length === 1 ? '' : 's'}`);
   }
 
@@ -1308,11 +1221,7 @@
     const before = snapshotDesign();
     for (const el of list) el.locked = locked;
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
   }
 
   function contextMenuItem(label, action, opts = {}) {
@@ -1403,6 +1312,111 @@
     else if (action === 'select-all') selectAll();
     else if (action === 'show-hidden') showHiddenLayers();
     else if (action === 'clear') clearSelection();
+  }
+
+  function updateDragReadout() {
+    const el = $('drag-readout');
+    if (!el) return;
+    const drag = state.activeDrag;
+    if (!drag || (drag.mode !== 'move' && drag.mode !== 'resize')) {
+      el.classList.add('hidden');
+      return;
+    }
+    const sel = selectedElements().filter((item) => item.visible !== false && !item.locked);
+    if (!sel.length) { el.classList.add('hidden'); return; }
+    const b = selectionBounds(sel);
+    const x = Math.round(b.x);
+    const y = Math.round(b.y);
+    const w = Math.round(b.w);
+    const h = Math.round(b.h);
+    el.textContent = sel.length === 1
+      ? `${sel[0].type} · X ${x} Y ${y} · ${w} × ${h} px`
+      : `${sel.length} selected · X ${x} Y ${y} · ${w} × ${h} px`;
+    el.classList.remove('hidden');
+  }
+
+  function hideDragReadout() {
+    const el = $('drag-readout');
+    if (el) el.classList.add('hidden');
+  }
+
+  function setPreviewInert(on) {
+    for (const sel of ['.topbar', '.panel-left', '.panel-right', '.toolbar', '.mobile-nav']) {
+      const el = document.querySelector(sel);
+      if (!el) continue;
+      if (on) el.setAttribute('inert', '');
+      else el.removeAttribute('inert');
+    }
+  }
+
+  function togglePrintPreview() {
+    state.printPreview = !state.printPreview;
+    if (state.printPreview) {
+      setSelectedIds([]);
+      clearPendingPlace();
+      if (mobileLayout.matches) closeMobilePanels(false);
+    }
+    const workspace = document.querySelector('.workspace');
+    if (workspace) workspace.classList.toggle('preview-mode', state.printPreview);
+    const banner = $('preview-banner');
+    if (banner) banner.classList.toggle('hidden', !state.printPreview);
+    setPreviewInert(state.printPreview);
+    hideDragReadout();
+    closeContextMenu();
+    updateToolbar();
+    drawEditor();
+    updateRulers();
+    if (state.printPreview) {
+      const caption = $('canvas-caption');
+      if (caption) caption.textContent = 'Clean print preview · guides hidden · exit preview to edit';
+      toast('Preview mode on');
+    } else {
+      updateResponsiveCopy();
+    }
+  }
+
+  function syncTemplateGallerySelection(id) {
+    document.querySelectorAll('.template-card').forEach((card) => {
+      const active = card.dataset.templateId === id;
+      card.classList.toggle('active', active);
+      card.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function syncPreviewButtons() {
+    for (const id of ['btn-toggle-preview', 'm-btn-preview']) {
+      const btn = $(id);
+      if (btn) { btn.classList.toggle('active', state.printPreview); btn.setAttribute('aria-pressed', String(state.printPreview)); }
+    }
+  }
+
+  function decorateUiIcons() {
+    const textIcons = {
+      'btn-undo': 'undo', 'btn-redo': 'redo', 'btn-duplicate': 'duplicate', 'btn-delete': 'trash',
+      'btn-group': 'group', 'btn-ungroup': 'ungroup', 'btn-rotate': 'rotate', 'btn-select-multi': 'multi',
+      'btn-toggle-snap': 'snap', 'btn-toggle-rulers': 'rulers', 'btn-toggle-margins': 'margins',
+      'btn-toggle-preview': 'preview', 'm-btn-select-multi': 'multi', 'm-btn-rotate': 'rotate',
+      'm-btn-group': 'group', 'm-btn-ungroup': 'ungroup', 'm-btn-snap': 'snap', 'm-btn-rulers': 'rulers',
+      'm-btn-margins': 'margins', 'm-btn-preview': 'preview',
+    };
+    for (const [id, name] of Object.entries(textIcons)) {
+      const btn = $(id);
+      if (btn && !btn.querySelector('svg')) {
+        const node = icon(name, 15);
+        node.classList.add('ui-icon');
+        btn.prepend(node);
+      }
+    }
+    for (const id of ['btn-refresh-labels', 'btn-refresh-jobs', 'btn-refresh-printer']) {
+      const btn = $(id);
+      if (btn && !btn.querySelector('svg')) btn.replaceChildren(icon('refresh', 16));
+    }
+    const zoomOut = $('btn-zoom-out');
+    if (zoomOut) zoomOut.replaceChildren(icon('zoom-out', 16));
+    const zoomIn = $('btn-zoom-in');
+    if (zoomIn) zoomIn.replaceChildren(icon('zoom-in', 16));
+    const emptyIcon = document.querySelector('#inspector-empty .empty-icon');
+    if (emptyIcon) emptyIcon.replaceChildren(icon('preview', 22));
   }
 
   // ---- Canvas pointer interaction ------------------------------------------
@@ -1554,11 +1568,9 @@
         state.snapGuides = null;
         state.marquee = null;
         canvas.classList.remove('dragging');
-        drawEditor();
-        renderInspector();
-        renderLayers();
-        updateToolbar();
-        updateDirtyIndicator();
+        hideDragReadout();
+        flushScheduledDraw();
+        refreshEditor();
         const pts = Array.from(activeTouchPoints.values());
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
@@ -1594,6 +1606,7 @@
           orig: cloneElement(sel), bounds: b, origCenter: center,
         };
         canvas.classList.add('dragging');
+        updateDragReadout();
         return;
       }
     }
@@ -1620,6 +1633,7 @@
       };
       canvas.classList.add('dragging');
       drawEditor();
+      updateDragReadout();
       return;
     }
     if (ev.shiftKey) {
@@ -1762,13 +1776,14 @@
     if (drag.mode === 'marquee') {
       const p = eventPoint(ev);
       state.marquee = { x0: drag.startX, y0: drag.startY, x1: p.x, y1: p.y };
-      drawEditor();
+      scheduleDraw();
       return;
     }
     const p = eventPoint(ev);
     if (drag.mode === 'move') {
       applyMoveDrag(drag, p);
-      drawEditor();
+      updateDragReadout();
+      scheduleDraw();
       return;
     }
     const el = state.design.elements.find((e) => e.id === drag.orig.id);
@@ -1778,10 +1793,13 @@
       localP = Geometry.rotatePoint(p.x, p.y, drag.origCenter.x, drag.origCenter.y, -drag.orig.rotation);
     }
     applyResize(el, drag, localP);
-    drawEditor();
+    updateDragReadout();
+    scheduleDraw();
   }
 
   function onPointerUp(ev) {
+    flushScheduledDraw();
+    hideDragReadout();
     if (ev.pointerType === 'touch') {
       activeTouchPoints.delete(ev.pointerId);
       if (pinchGesture) {
@@ -1789,6 +1807,7 @@
           pinchGesture = null;
           canvas.classList.remove('dragging');
           try { canvas.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
+          requestAnimationFrame(updateRulers);
           drawEditor();
         }
         return;
@@ -1829,11 +1848,7 @@
     const before = state.before;
     state.before = null;
     pushUndo(before);
-    drawEditor();
-    renderInspector();
-    renderLayers();
-    updateToolbar();
-    updateDirtyIndicator();
+    refreshEditor();
   }
 
   // ---- Inspector -----------------------------------------------------------
@@ -2172,10 +2187,10 @@
       }, layerLabel(e)),
       h('span', { class: 'layer-kind' }, e.groupId ? 'group' : e.type),
       h('span', { class: 'layer-btns' }, [
-        button(e.visible === false ? '○' : '◉', { title: e.visible === false ? 'Show layer' : 'Hide layer', 'aria-label': e.visible === false ? 'Show layer' : 'Hide layer', 'aria-pressed': e.visible === false ? 'false' : 'true', 'data-layer-visible': e.id }),
-        button(e.locked ? '🔒' : '🔓', { title: e.locked ? 'Unlock layer' : 'Lock layer', 'aria-label': e.locked ? 'Unlock layer' : 'Lock layer', 'aria-pressed': e.locked ? 'true' : 'false', 'data-layer-lock': e.id }),
-        button('↑', { title: 'Move up', 'aria-label': 'Move layer up', 'data-layer-move': e.id, 'data-dir': '1', disabled: i === state.design.elements.length - 1 }),
-        button('↓', { title: 'Move down', 'aria-label': 'Move layer down', 'data-layer-move': e.id, 'data-dir': '-1', disabled: i === 0 }),
+        h('button', { type: 'button', title: e.visible === false ? 'Show layer' : 'Hide layer', 'aria-label': e.visible === false ? 'Show layer' : 'Hide layer', 'aria-pressed': e.visible === false ? 'false' : 'true', 'data-layer-visible': e.id }, icon(e.visible === false ? 'eye-off' : 'eye', 15)),
+        h('button', { type: 'button', title: e.locked ? 'Unlock layer' : 'Lock layer', 'aria-label': e.locked ? 'Unlock layer' : 'Lock layer', 'aria-pressed': e.locked ? 'true' : 'false', 'data-layer-lock': e.id }, icon(e.locked ? 'lock' : 'unlock', 15)),
+        h('button', { type: 'button', title: 'Move up', 'aria-label': 'Move layer up', 'data-layer-move': e.id, 'data-dir': '1', disabled: i === state.design.elements.length - 1 }, icon('arrow-up', 15)),
+        h('button', { type: 'button', title: 'Move down', 'aria-label': 'Move layer down', 'data-layer-move': e.id, 'data-dir': '-1', disabled: i === 0 }, icon('arrow-down', 15)),
       ]),
     ])));
     if (focusInfo) {
@@ -2228,6 +2243,7 @@
     }
     const mobileMulti = $('m-btn-select-multi');
     if (mobileMulti) { mobileMulti.classList.toggle('active', state.multiSelect); mobileMulti.setAttribute('aria-pressed', String(state.multiSelect)); }
+    syncPreviewButtons();
     const toggles = [['m-btn-snap', state.snapEnabled], ['m-btn-rulers', state.showRulers], ['m-btn-margins', state.showMargins]];
     for (const [id, on] of toggles) {
       const btn = $(id);
@@ -2267,15 +2283,10 @@
         h('span', { class: 'label-meta' }, `${fmtNumber(l.length_mm)} × ${fmtNumber(l.width_mm)} mm · ${fmtTime(l.updated_ms)}`),
       ]),
       h('span', { class: 'label-actions' }, [
-        button('🖨', { title: 'Print this saved label', 'aria-label': 'Print saved label', 'data-label-print': l.id }),
-        button('✕', { title: 'Delete saved label', 'aria-label': 'Delete saved label', class: 'danger', 'data-label-delete': l.id }),
+        h('button', { type: 'button', title: 'Print this saved label', 'aria-label': 'Print saved label', 'data-label-print': l.id }, icon('print', 15)),
+        h('button', { type: 'button', title: 'Delete saved label', 'aria-label': 'Delete saved label', class: 'danger', 'data-label-delete': l.id }, icon('close', 15)),
       ]),
     ])));
-  }
-
-  function fmtNumber(n) {
-    const x = Number(n);
-    return Number.isInteger(x) ? String(x) : x.toFixed(1);
   }
 
   async function saveLabel() {
@@ -2474,7 +2485,7 @@
     $('queue-badge').textContent = String(active);
     if (!state.jobs.length) {
       list.replaceChildren(h('div', { class: 'empty-state' },
-        h('div', { class: 'empty-icon' }, '🖨'),
+        h('div', { class: 'empty-icon' }, icon('print', 22)),
         h('p', {}, 'No print jobs yet.')));
       return;
     }
@@ -2488,6 +2499,9 @@
       const thumbImg = h('img', { alt: '', loading: 'lazy', src: `/api/jobs/${j.id}/preview.png?t=${j.updated_ms || 0}` });
       const thumbWrap = h('div', { class: 'job-thumb' }, [thumbImg]);
       thumbImg.addEventListener('error', () => { thumbImg.remove(); thumbWrap.textContent = '—'; }, { once: true });
+      const totalCopies = Number(j.copies) || 1;
+      const done = (st === 'printed' && !Number(j.copies_done)) ? totalCopies : clamp(Number(j.copies_done) || 0, 0, totalCopies);
+      const donePct = Math.round((done / Math.max(1, totalCopies)) * 100);
       return h('div', { class: 'job-card' }, [
         thumbWrap,
         h('div', { class: 'job-main' }, [
@@ -2500,6 +2514,8 @@
             h('span', {}, (j.copies_done > 0 && j.copies_done < j.copies) ? `${j.copies_done}/${j.copies} copies printed` : `${j.copies} ${j.copies === 1 ? 'copy' : 'copies'}`),
             h('span', { dataset: { created: String(j.created_ms || 0) } }, fmtTime(j.created_ms)),
           ]),
+          h('div', { class: 'job-progress', role: 'progressbar', 'aria-label': `Job #${j.id} copy progress`, 'aria-valuemin': '0', 'aria-valuemax': String(totalCopies), 'aria-valuenow': String(done), 'aria-valuetext': `${done} of ${totalCopies} copies` },
+            h('span', { class: 'job-progress-fill prog-' + st, style: { width: `${donePct}%` } })),
           j.error ? h('div', { class: 'job-error' }, j.error) : null,
           h('div', { class: 'job-actions' }, actions),
         ]),
@@ -2550,6 +2566,11 @@
     }
   }
 
+  const ROLL_CAPACITY = {
+    '30251': 350, '30252': 350, '30254': 350, '30320': 260, '30340': 350, '99010': 350,
+    '30330': 500, '30334': 1000, '30256': 300, '30323': 220, '1744907': 220,
+  };
+
   function renderPrinter() {
     const p = state.printer;
     const pill = $('printer-pill');
@@ -2587,6 +2608,19 @@
       ]),
       p.cached ? h('div', { class: 'cached-banner', style: { marginBottom: '9px' } }, `Showing last known printer state${p.error ? ' · ' + p.error : ''}`) : null,
       !p.cached && p.error ? h('div', { class: 'job-error', style: { marginBottom: '9px' } }, p.error) : null,
+      telemetry && p.label_count != null && ROLL_CAPACITY[p.sku] ? (() => {
+        const capacity = ROLL_CAPACITY[p.sku];
+        const pct = Math.max(0, Math.min(100, Math.round((Number(p.label_count) || 0) / capacity * 100)));
+        const tone = pct <= 15 ? ' low' : pct <= 40 ? ' medium' : '';
+        return h('div', { class: 'roll-gauge' }, [
+          h('div', { class: 'roll-gauge-head' }, [
+            h('span', {}, 'Roll remaining'),
+            h('strong', {}, `${p.label_count} / ${capacity}`),
+          ]),
+          h('div', { class: 'roll-bar', role: 'progressbar', 'aria-label': 'Labels remaining', 'aria-valuemin': '0', 'aria-valuemax': String(capacity), 'aria-valuenow': String(p.label_count), 'aria-valuetext': `${p.label_count} of ${capacity} labels left` },
+            h('span', { class: `roll-fill${tone}`, style: { width: `${pct}%` } })),
+        ]);
+      })() : null,
       h('div', { class: 'stat-grid' }, stats.map(([k, v]) => h('div', { class: 'stat' }, [
         h('div', { class: 'stat-label' }, k),
         h('div', { class: 'stat-value' }, v),
@@ -2760,7 +2794,7 @@
     state.printerMedia = media;
     if (!media) {
       updateMediaLockUI();
-      populateTemplates();
+      if (previous) populateTemplates();
       return;
     }
     if (!changed) {
@@ -2907,7 +2941,51 @@
 
   // ---- Templates, autosave and design files ---------------------------------
 
-  const DRAFT_KEY = 'dymoStudioDraftV1';
+  const templatePreviewCache = new Map();
+
+  function templatePreviewDataUrl(id, ref) {
+    const key = id === 'calibration' ? `${id}|${fmtNumber(ref.width_mm)}|${fmtNumber(ref.length_mm)}` : id;
+    if (templatePreviewCache.has(key)) return templatePreviewCache.get(key);
+    const design = id === 'calibration' ? Templates.buildForSize(id, ref) : Templates.build(id);
+    if (!design) return '';
+    const dims = designDims(design);
+    const scale = Math.min(180 / Math.max(1, dims.w), 76 / Math.max(1, dims.h));
+    const thumbDesign = fitDesignToSize(design, design.width_mm * scale, design.length_mm * scale);
+    const out = document.createElement('canvas');
+    renderDesignToCanvas(out, thumbDesign, false);
+    const url = out.toDataURL('image/png');
+    templatePreviewCache.set(key, url);
+    while (templatePreviewCache.size > 80) templatePreviewCache.delete(templatePreviewCache.keys().next().value);
+    return url;
+  }
+
+  function templateCard(tpl, compatible, selected, ref) {
+    const [title, meta] = tpl.name.split(' — ');
+    const preview = templatePreviewDataUrl(tpl.id, ref);
+    return h('button', {
+      type: 'button',
+      class: 'template-card' + (selected ? ' active' : '') + (compatible ? '' : ' incompatible'),
+      'aria-pressed': selected ? 'true' : 'false',
+      'data-template-id': tpl.id,
+      title: tpl.name,
+    }, [
+      h('span', { class: 'template-thumb' }, preview ? h('img', { src: preview, alt: '' }) : null),
+      h('span', { class: 'template-name' }, title),
+      h('span', { class: 'template-size' }, meta || 'current size'),
+    ]);
+  }
+
+  function renderTemplateGallery(compatible, incompatible, selectedId, ref) {
+    const gallery = $('template-gallery');
+    if (!gallery) return;
+    const nodes = [];
+    for (const tpl of compatible) nodes.push(templateCard(tpl, true, tpl.id === selectedId, ref));
+    if (compatible.length && incompatible.length) {
+      nodes.push(h('div', { class: 'template-separator', role: 'presentation' }, '---'));
+    }
+    for (const tpl of incompatible) nodes.push(templateCard(tpl, false, tpl.id === selectedId, ref));
+    gallery.replaceChildren(...nodes);
+  }
 
   function populateTemplates() {
     const sel = $('template-select');
@@ -2931,6 +3009,7 @@
     if (all.some((tpl) => tpl.id === current) && current !== '__separator') sel.value = current;
     else if (compatible.length) sel.value = compatible[0].id;
     else if (all.length) sel.value = all[0].id;
+    renderTemplateGallery(compatible, incompatible, sel.value, ref);
   }
 
   function applyDesignAsUnsaved(design) {
@@ -2963,8 +3042,6 @@
     const tpl = compatible ? Templates.buildForSize(id, reference) : natural;
     applyDesignAsUnsaved(tpl);
     toast(`Applied template: ${tpl.name} · ${fmtNumber(tpl.length_mm)} × ${fmtNumber(tpl.width_mm)} mm`);
-    updateMediaLockUI();
-    populateTemplates();
     return true;
   }
 
@@ -2977,15 +3054,15 @@
     if (state.autosaveTimer) { clearTimeout(state.autosaveTimer); state.autosaveTimer = 0; }
     try {
       if (!state.dirty) {
-        window.localStorage.removeItem(DRAFT_KEY);
+        Draft.clear();
         return;
       }
-      window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
+      Draft.save({
         saved_at: Date.now(),
         labelId: state.labelId,
         design: state.design,
         savedSnapshot: state.savedSnapshot,
-      }));
+      });
     } catch (err) {
       if (!state.autosaveErrorShown) {
         state.autosaveErrorShown = true;
@@ -2996,16 +3073,15 @@
 
   function clearDraft() {
     if (state.autosaveTimer) { clearTimeout(state.autosaveTimer); state.autosaveTimer = 0; }
-    try { window.localStorage.removeItem(DRAFT_KEY); } catch { /* storage unavailable */ }
+    try { Draft.clear(); } catch { /* storage unavailable */ }
   }
 
   function restoreDraftIfAny() {
-    let raw = null;
-    try { raw = window.localStorage.getItem(DRAFT_KEY); } catch { return false; }
-    if (!raw) return false;
+    let draft = null;
+    try { draft = Draft.load(); } catch { clearDraft(); return false; }
+    if (!draft) return false;
     try {
-      const draft = JSON.parse(raw);
-      if (!draft || !draft.design || typeof draft.design !== 'object') {
+      if (!draft.design || typeof draft.design !== 'object') {
         clearDraft();
         return false;
       }
@@ -3070,8 +3146,6 @@
       }
       applyDesignAsUnsaved(design);
       toast(`Imported ${design.name}`);
-      updateMediaLockUI();
-      populateTemplates();
     } catch (err) {
       toast('Import failed: ' + err.message, 'error');
     }
@@ -3218,6 +3292,10 @@
     }
 
     window.addEventListener('keydown', (ev) => {
+      if (state.printPreview) {
+        if (ev.key === 'Escape') { ev.preventDefault(); togglePrintPreview(); }
+        return;
+      }
       if (ev.key === 'Escape' && activeMobilePanel) {
         ev.preventDefault();
         closeMobilePanels();
@@ -3307,16 +3385,14 @@
       state.activeDrag = null;
       canvas.classList.remove('dragging');
       canvas.style.cursor = '';
+      hideDragReadout();
+      flushScheduledDraw();
       if (drag.mode === 'move' || drag.mode === 'resize') {
         const before = state.before;
         state.before = null;
         state.snapGuides = null;
         pushUndo(before);
-        drawEditor();
-        renderInspector();
-        renderLayers();
-        updateToolbar();
-        updateDirtyIndicator();
+        refreshEditor();
       } else {
         state.before = null;
         state.snapGuides = null;
@@ -3389,6 +3465,8 @@
       closeContextMenu();
       activeTouchPoints.clear();
       pinchGesture = null;
+      hideDragReadout();
+      flushScheduledDraw();
     });
     window.addEventListener('resize', closeContextMenu);
 
@@ -3408,6 +3486,7 @@
     });
 
     $('palette').addEventListener('click', (ev) => {
+      if (state.printPreview) return;
       const btn = ev.target.closest('[data-add]');
       if (!btn) return;
       const type = btn.dataset.add;
@@ -3437,6 +3516,15 @@
     $('btn-toggle-snap').addEventListener('click', toggleSnap);
     $('btn-toggle-rulers').addEventListener('click', toggleRulers);
     $('btn-toggle-margins').addEventListener('click', toggleMargins);
+    $('btn-toggle-preview').addEventListener('click', togglePrintPreview);
+    $('template-gallery').addEventListener('click', (ev) => {
+      const card = ev.target.closest('[data-template-id]');
+      if (!card) return;
+      const sel = $('template-select');
+      if (sel) sel.value = card.dataset.templateId;
+      syncTemplateGallerySelection(card.dataset.templateId);
+    });
+    $('template-select').addEventListener('change', (ev) => syncTemplateGallerySelection(ev.target.value));
     $('m-btn-group').addEventListener('click', groupSelected);
     $('m-btn-ungroup').addEventListener('click', ungroupSelected);
     $('m-btn-rotate').addEventListener('click', () => rotateSelected(90));
@@ -3444,7 +3532,9 @@
     $('m-btn-snap').addEventListener('click', toggleSnap);
     $('m-btn-rulers').addEventListener('click', toggleRulers);
     $('m-btn-margins').addEventListener('click', toggleMargins);
+    $('m-btn-preview').addEventListener('click', togglePrintPreview);
     $('btn-cancel-place').addEventListener('click', clearPendingPlace);
+    $('btn-exit-preview').addEventListener('click', togglePrintPreview);
     $('mobile-nudge').addEventListener('click', (ev) => {
       const btn = ev.target.closest('[data-nudge]');
       if (!btn) return;
@@ -3724,11 +3814,12 @@
       toast('Could not load server config: ' + err.message, 'error');
     }
     populatePresets();
-    populateTemplates();
+    decorateUiIcons();
     updateResponsiveCopy();
     bindEvents();
     const restoredDraft = restoreDraftIfAny();
     if (!restoredDraft) applyDesignReplacement(blankDesign());
+    populateTemplates();
     updateRulers();
     await Promise.allSettled([loadLabels(), refreshStatus(), refreshJobs()]);
     for (let attempt = 0; attempt < 3 && !state.printerMedia; attempt += 1) {

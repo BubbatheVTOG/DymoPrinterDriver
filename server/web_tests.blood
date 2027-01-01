@@ -28,6 +28,9 @@ test "web API serves labels, jobs, printer status and static files" {
         std.sys.Fs.write_atomic("${web_dir}/io.js", b"// io")?
         std.sys.Fs.write_atomic("${web_dir}/rulers.js", b"// rulers")?
         std.sys.Fs.write_atomic("${web_dir}/view.js", b"// view")?
+        std.sys.Fs.write_atomic("${web_dir}/ui.js", b"// ui")?
+        std.sys.Fs.write_atomic("${web_dir}/api.js", b"// api")?
+        std.sys.Fs.write_atomic("${web_dir}/draft.js", b"// draft")?
         let data_dir = td.join("data")?
         let png = test_label_png()?
         std.sys.Fs.make_dir_all(data_dir)?
@@ -40,7 +43,7 @@ test "web API serves labels, jobs, printer status and static files" {
             let home = http.call(http.Method.Get, "/")
             assert home.status == 200
             assert response_text(home).contains("DYMO")
-            for name in ["model.js", "geometry.js", "templates.js", "io.js", "rulers.js", "view.js"] {
+            for name in ["model.js", "geometry.js", "templates.js", "io.js", "rulers.js", "view.js", "ui.js", "api.js", "draft.js"] {
                 let asset = http.call(http.Method.Get, "/${name}")
                 assert asset.status == 200
             }

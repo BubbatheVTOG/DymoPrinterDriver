@@ -22,7 +22,7 @@
     return ctx;
   }
 
-  function drawHorizontal(canvas, totalMm, cssW, cssH) {
+  function drawHorizontal(canvas, totalMm, cssW, cssH, span) {
     const ctx = setupCanvas(canvas, cssW, cssH);
     ctx.clearRect(0, 0, cssW, cssH);
     ctx.fillStyle = '#eef1f7';
@@ -50,9 +50,23 @@
       ctx.stroke();
       if (isMajor) ctx.fillText(String(Math.round(mm)), x, 3);
     }
+    if (span) {
+      const start = Math.max(0, Math.min(totalMm, Number(span.start) || 0));
+      const end = Math.max(0, Math.min(totalMm, Number(span.end) || 0));
+      const x0 = Math.min(start, end) * pxPerMm;
+      const x1 = Math.max(start, end) * pxPerMm;
+      ctx.fillStyle = 'rgba(79, 70, 229, 0.22)';
+      ctx.fillRect(x0, 0, Math.max(1, x1 - x0), cssH);
+      ctx.strokeStyle = '#4f46e5';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x0 + 0.5, cssH); ctx.lineTo(x0 + 0.5, cssH - 12);
+      ctx.moveTo(x1 + 0.5, cssH); ctx.lineTo(x1 + 0.5, cssH - 12);
+      ctx.stroke();
+    }
   }
 
-  function drawVertical(canvas, totalMm, cssW, cssH) {
+  function drawVertical(canvas, totalMm, cssW, cssH, span) {
     const ctx = setupCanvas(canvas, cssW, cssH);
     ctx.clearRect(0, 0, cssW, cssH);
     ctx.fillStyle = '#eef1f7';
@@ -85,6 +99,20 @@
         ctx.fillText(String(Math.round(mm)), 0, 0);
         ctx.restore();
       }
+    }
+    if (span) {
+      const start = Math.max(0, Math.min(totalMm, Number(span.start) || 0));
+      const end = Math.max(0, Math.min(totalMm, Number(span.end) || 0));
+      const y0 = Math.min(start, end) * pxPerMm;
+      const y1 = Math.max(start, end) * pxPerMm;
+      ctx.fillStyle = 'rgba(79, 70, 229, 0.22)';
+      ctx.fillRect(0, y0, cssW, Math.max(1, y1 - y0));
+      ctx.strokeStyle = '#4f46e5';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cssW, y0 + 0.5); ctx.lineTo(cssW - 12, y0 + 0.5);
+      ctx.moveTo(cssW, y1 + 0.5); ctx.lineTo(cssW - 12, y1 + 0.5);
+      ctx.stroke();
     }
   }
 

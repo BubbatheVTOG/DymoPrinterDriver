@@ -4,9 +4,10 @@ Before changing code here, read `.agents/skills/dymo-labelwriter/SKILL.md` — i
 module boundaries, LW5/label geometry invariants, SQLite schema/migrations, logging
 fields, error conventions, hardware debugging, and cross-build/test commands.
 
-Quick commands: `blood check`, `blood test`, `blood lint`,
-`blood build -o dymo-server`, `blood run dymo.web.main`,
-`blood run dymo.main -- status|print`, `for f in web/*.js; do node --check "$f" || exit 1; done`.
+Quick commands: `./scripts/check.sh`, `./scripts/check.sh --ui`,
+`blood check`, `blood test`, `blood lint`, `blood build -o dymo-server`,
+`blood run dymo.web.main`, `blood run dymo.main -- status|print`,
+`for f in web/*.js; do node --check "$f" || exit 1; done`.
 
 Rules of thumb:
 - Keep `driver/` independent of `server/`; protocol/media/driver/transport stay reusable.

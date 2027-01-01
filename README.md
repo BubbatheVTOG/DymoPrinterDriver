@@ -98,6 +98,9 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 │   └── *_tests.blood      # persistence, queue, API tests
 ├── web/                   # browser label designer (no build step)
 │   ├── index.html, style.css, app.js
+│   ├── ui.js              # reusable DOM builders + formatters
+│   ├── api.js             # JSON API client + optional auth token
+│   ├── draft.js           # local autosave draft persistence
 │   ├── model.js           # pure design model + element normalization
 │   ├── geometry.js        # rotation, bounds, snapping, alignment helpers
 │   ├── templates.js       # 22 starter templates + calibration pattern
@@ -107,6 +110,8 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 │   ├── qr.js              # offline QR encoder (byte mode, v1-10, ECC L/M/Q/H)
 │   └── *.test.mjs         # QR, model, geometry, template and IO tests
 ├── docs/images/           # README screenshots, gallery and graphics
+├── scripts/               # check.sh + headless ui-smoke.mjs
+├── .github/workflows/     # Node/UI CI checks
 ├── .agents/skills/        # project workflow skills for maintainers/agents
 ├── demo/                  # small hardware demo CLI (dymo.main)
 └── package.lock
@@ -129,14 +134,21 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 ### Build and run
 
 ```sh
-blood check
-blood test
-for f in web/*.js; do node --check "$f" || exit 1; done
-node --test web/*.test.mjs
+./scripts/check.sh          # Blood check/test + JS syntax + unit tests
+./scripts/check.sh --ui     # also run headless Chromium UI smoke
 blood build -o dymo-server
 
 ./dymo-server
 # open http://localhost:8080
+```
+
+Or run the checks directly:
+
+```sh
+blood check
+blood test
+for f in web/*.js; do node --check "$f" || exit 1; done
+node --test web/*.test.mjs
 ```
 
 Or directly through the Blood runner:
@@ -180,7 +192,8 @@ blood run dymo.main -- print "HELLO"
   Drop image files directly onto the canvas. Properties panel edits text/font/
   size/alignment/wrap width, shape stroke/fill/radius, rotation, geometry, and
   QR content (Wi-Fi password can be revealed). Zoom controls (Fit/100/150/200,
-  custom percentages, pinch and −/+ buttons) with scrollable canvas. Unsaved
+  custom percentages, pinch and −/+ buttons), clean **Print preview** mode, and
+  live ruler/drag readouts. Unsaved
   changes prompt before New/Load/unload; invalid
   QR or images or text extending outside the label block printing with a clear
   message.
@@ -194,9 +207,10 @@ blood run dymo.main -- print "HELLO"
   mailing (address, return address, mailing, 5XL shipping), home (pantry, use-by,
   garden, gift, moving), office (asset, bin, shelf, binder, inspection, library),
   events (Wi-Fi, visitor, name badge), retail (price), and safety/warning use
-  cases. The picker lists templates compatible with the current/printer media
-  first, then `---`, then other sizes; compatible templates are fitted to the
-  current label size when applied. See the [template gallery](#template-gallery).
+  cases. The picker is a thumbnail gallery listing templates compatible with
+  the current/printer media first, then `---`, then other sizes; compatible
+  templates are fitted to the current label size when applied. See the
+  [template gallery](#template-gallery).
 - **Design files and drafts** — export/import label JSON, export a 300 DPI PNG,
   and autosave unsaved work to browser storage with recovery after reload.
 - **Print calibration** — the Printer tab can queue a generated calibration
@@ -214,14 +228,14 @@ blood run dymo.main -- print "HELLO"
   server validates its dimensions against the job geometry.
 - **Saved labels** — save, reopen, delete, and quick-print saved designs.
 - **Print queue** — submit current design with 1–50 copies; monitor queued/
-  printing/printed/failed/canceled jobs with previews and per-copy progress;
+  printing/printed/failed/canceled jobs with previews and per-copy progress bars;
   cancel queued jobs, retry failed/canceled jobs (resuming only unprinted
   copies), reprint completed jobs, delete history entries. Each 200 ms tick
   prints at most one copy so HTTP stays responsive; offline printers leave jobs
   pending and resume automatically when the printer returns, and restart
   recovery resumes interrupted jobs from their persisted `copies_done`.
 - **Printer dashboard** — live state, product, head dots, media SKU, labels
-  remaining, print status, density, bay status and head voltage. When the
+  remaining with a roll gauge, print status, density, bay status and head voltage. When the
   printer is offline or asleep, the last known state from SQLite is shown with
   a cached badge.
 - **Phone and tablet layout** — at or below 1024 px the editor switches to a

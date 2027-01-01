@@ -234,6 +234,9 @@ pub layer WebApp(move web_dir: str, move api_token: str): http.App needs { Backe
         b.add(http.Method.Get, "/io.js", 25)?
         b.add(http.Method.Get, "/rulers.js", 26)?
         b.add(http.Method.Get, "/view.js", 27)?
+        b.add(http.Method.Get, "/ui.js", 28)?
+        b.add(http.Method.Get, "/api.js", 29)?
+        b.add(http.Method.Get, "/draft.js", 30)?
         b.add(http.Method.Get, "/api/config", 4)?
         b.add(http.Method.Get, "/api/printer/status", 5)?
         b.add(http.Method.Get, "/api/labels", 6)?
@@ -307,6 +310,9 @@ priv fn dispatch(web_dir: str, mut req: http.Request) -> http.Response needs { B
             25 => serve_static(web_dir, "io.js", req),
             26 => serve_static(web_dir, "rulers.js", req),
             27 => serve_static(web_dir, "view.js", req),
+            28 => serve_static(web_dir, "ui.js", req),
+            29 => serve_static(web_dir, "api.js", req),
+            30 => serve_static(web_dir, "draft.js", req),
             4 => http.Response.json(200, MediaConfig {}),
             5 => http.Response.json(200, Backend.printer_status()),
             6 => list_labels_resp(),

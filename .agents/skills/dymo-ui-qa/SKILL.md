@@ -11,8 +11,16 @@ mobile shell, autosave, import/export, queue or printer panels).
 ## Fast checks first
 
 ```sh
+./scripts/check.sh
+./scripts/check.sh --ui   # headless Chromium smoke (uses scripts/ui-smoke.mjs)
+```
+
+Or directly:
+
+```sh
 for f in web/*.js; do node --check "$f" || exit 1; done
 node --test web/*.test.mjs
+node scripts/ui-smoke.mjs
 ```
 
 `node --check web/*.js` only checks the first file; always loop.
