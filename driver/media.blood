@@ -8,6 +8,10 @@ pub const LABEL_LENGTH_MM: f64 = 87.0
 pub const LABEL_WIDTH_DOTS: u64 = 318
 pub const LABEL_LENGTH_DOTS: u64 = 1027
 
+/// The chassis parks the print head past the leading edge; this strip of the
+/// label cannot be reached by the print head and must not receive raster data.
+pub const LEADING_DEADZONE_MM: f64 = 6.0
+
 @derive(Eq, Show)
 pub enum RasterError {
     Decode
@@ -15,6 +19,7 @@ pub enum RasterError {
     Dimensions { got_w: u32, got_h: u32, want_w: u32, want_h: u32 }
     MediaTooWide { media_w: u64, head_dots: u64 }
     BadHead { head_dots: u64 }
+    LeadingTooLarge { leading_dots: u64, feed_len: u64 }
 }
 
 pub fn is_png(bytes: [u8]) -> bool {
@@ -28,6 +33,7 @@ pub fn RasterError.message(e: RasterError) -> str {
         .Dimensions { got_w, got_h, want_w, want_h } => "label image is ${got_w}x${got_h} px; expected ${want_w}x${want_h} px (length x width)",
         .MediaTooWide { media_w, head_dots } => "label width ${media_w} dots exceeds the printer's ${head_dots}-dot print head",
         .BadHead { head_dots } => "invalid print head size ${head_dots} dots (must be a positive multiple of 8)",
+        .LeadingTooLarge { leading_dots, feed_len } => "leading dead zone ${leading_dots} dots exceeds label length ${feed_len} dots",
     }
 }
 
@@ -48,21 +54,42 @@ pub fn label_length_dots() -> u64 {
     mm_to_px(LABEL_LENGTH_MM)
 }
 
+pub fn leading_deadzone_dots() -> u64 {
+    (LEADING_DEADZONE_MM * PIXELS_PER_MM).round().to_u64()
+}
+
 /// Converts a label PNG in natural landscape orientation (width = feed length,
 /// height = media width across the head) into the printer's raster layout.
 /// The design is rotated 90 degrees clockwise: design x becomes feed line y,
 /// and design y maps to head dots `media_w - 1 - y` from the left edge.
+/// The chassis leading dead zone is dropped so printed feed position matches
+/// design coordinates after the first reachable mm.
 pub fn raster_from_png(
     png: [u8],
     head_dots: u32,
     media_w: u64,
     feed_len: u64,
 ) -> PrintRaster fails { RasterError } {
+    raster_from_png_with_inset(png, head_dots, media_w, feed_len, leading_deadzone_dots())?
+}
+
+/// Rasterizes with an explicit leading inset in feed dots (0 keeps every line;
+/// tests and calibration tools can use small synthetic media).
+pub fn raster_from_png_with_inset(
+    png: [u8],
+    head_dots: u32,
+    media_w: u64,
+    feed_len: u64,
+    leading_dots: u64,
+) -> PrintRaster fails { RasterError } {
     if head_dots == 0 || head_dots % 8 != 0 {
         fail RasterError.BadHead { head_dots: head_dots.to_u64() }
     }
     if media_w > head_dots.to_u64() {
         fail RasterError.MediaTooWide { media_w, head_dots: head_dots.to_u64() }
+    }
+    if leading_dots >= feed_len {
+        fail RasterError.LeadingTooLarge { leading_dots, feed_len }
     }
     if !is_png(png) {
         fail RasterError.NotPng
@@ -82,8 +109,9 @@ pub fn raster_from_png(
     }
     let bytes_per_line = head_dots.to_u64() / 8
     let pixels = img.pixels.view_of()
-    let out = std.bytes.Bytes.with_capacity(feed_len * bytes_per_line)
-    for feed_y in 0..feed_len {
+    let printable_feed = feed_len - leading_dots
+    let out = std.bytes.Bytes.with_capacity(printable_feed * bytes_per_line)
+    for feed_y in leading_dots..feed_len {
         let bx: u64 = 0
         while bx < bytes_per_line {
             let byte: u8 = 0
@@ -111,5 +139,5 @@ pub fn raster_from_png(
             bx += 1
         }
     }
-    PrintRaster { data: out.into_vec(), width_lines: feed_len.to_u32() }
+    PrintRaster { data: out.into_vec(), width_lines: printable_feed.to_u32() }
 }

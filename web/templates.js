@@ -35,7 +35,7 @@
   }
 
   function finish(name, widthMm, lengthMm, elements) {
-    return M.sanitizeDesign({ version: 1, name, width_mm: widthMm, length_mm: lengthMm, elements });
+    return M.fitToPrintableArea({ version: 1, name, width_mm: widthMm, length_mm: lengthMm, elements });
   }
 
   function buildAddress() {
@@ -313,29 +313,32 @@
     const h = dims.h;
     const compact = Math.min(Number(widthMm) || 27, Number(lengthMm) || 87) <= 14 || w < 400;
     const pad = Math.max(8, Math.round(Math.min(w, h) * 0.06));
+    const dead = Math.min(w / 3, M.leadingDeadzonePx());
+    const padX = Math.max(pad, dead + 8);
     const els = [];
-    els.push(rect('c-border', pad, pad, w - pad * 2, h - pad * 2, { strokeWidth: compact ? 2 : 4, radius: 0 }));
+    els.push(rect('c-border', padX, pad, w - padX * 2, h - pad * 2, { strokeWidth: compact ? 2 : 4, radius: 0 }));
 
     const title = compact ? 'CALIBRATION' : 'DYMO 550 CALIBRATION';
-    const titleSize = fitFont(title, w - pad * 2 - 32, M.clamp(Math.round(h * 0.11), 10, 64), 6, true);
+    const innerW = w - padX * 2 - 32;
+    const titleSize = fitFont(title, innerW, M.clamp(Math.round(h * 0.11), 10, 64), 6, true);
     const titleY = pad + Math.round(h * 0.04);
-    els.push(text('c-title', title, pad + 14, titleY, titleSize));
+    els.push(text('c-title', title, padX + 14, titleY, titleSize));
 
     const spec = compact ? `${lengthMm}×${widthMm}mm` : `${lengthMm} × ${widthMm} mm · 300 DPI`;
-    const specSize = fitFont(spec, w - pad * 2 - 32, M.clamp(Math.round(h * 0.055), 8, 32), 6, false);
+    const specSize = fitFont(spec, innerW, M.clamp(Math.round(h * 0.055), 8, 32), 6, false);
     const specY = titleY + Math.round(titleSize * 1.2) + 2;
-    els.push(text('c-spec', spec, pad + 14, specY, specSize, { bold: false }));
+    els.push(text('c-spec', spec, padX + 14, specY, specSize, { bold: false }));
 
     // Edge ticks at 10 mm intervals for visual dimension checks.
     for (let mm = 10; mm < lengthMm; mm += 10) {
       const x = M.mmToPx(mm);
-      if (x < pad + 30 || x > w - pad - 8) continue;
+      if (x < padX + 30 || x > w - padX - 8) continue;
       els.push(line(`c-tx-${mm}`, x, h - pad - 12, x, h - pad - 2, 2));
     }
     for (let mm = 10; mm < widthMm; mm += 10) {
       const y = M.mmToPx(mm);
       if (y < pad + 28 || y > h - pad - 8) continue;
-      els.push(line(`c-ty-${mm}`, pad + 2, y, pad + 12, y, 2));
+      els.push(line(`c-ty-${mm}`, padX + 2, y, padX + 12, y, 2));
     }
 
     if (!compact) {
@@ -343,22 +346,22 @@
       const barH = M.clamp(Math.round(h * 0.15), 12, 110);
       const barY = Math.round(h * 0.62);
       for (let i = 0; i < 5; i += 1) {
-        els.push(rect(`c-bar-${i}`, pad + 16 + i * barW * 1.45, barY, barW, barH, { strokeWidth: 0, fill: true }));
+        els.push(rect(`c-bar-${i}`, padX + 16 + i * barW * 1.45, barY, barW, barH, { strokeWidth: 0, fill: true }));
       }
       const maxQr = Math.min(h - pad * 2 - 24, Math.round(w * 0.24));
       const qrSize = Math.min(maxQr, Math.max(Math.round(h * 0.55), 172));
       if (qrSize >= 172) {
-        const qrX = w - qrSize - pad - 12;
+        const qrX = w - qrSize - padX - 12;
         const qrY = Math.round((h - qrSize) / 2);
         els.push(qr('c-qr', qrX, qrY, qrSize, 'https://github.com/BubbatheVTOG/DymoPrinterDriver'));
       }
     } else {
       const count = 3;
-      const barW = Math.max(6, Math.round((w - pad * 2 - 28) / (count * 1.4 + 1)));
+      const barW = Math.max(6, Math.round((w - padX * 2 - 28) / (count * 1.4 + 1)));
       const barH = Math.max(5, Math.round(h * 0.14));
       const y = h - pad - barH - 4;
       for (let i = 0; i < count; i += 1) {
-        els.push(rect(`c-bar-${i}`, pad + 14 + i * barW * 1.4, y, barW, barH, { strokeWidth: 0, fill: true }));
+        els.push(rect(`c-bar-${i}`, padX + 14 + i * barW * 1.4, y, barW, barH, { strokeWidth: 0, fill: true }));
       }
     }
     design.elements = els;

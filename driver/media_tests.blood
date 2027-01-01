@@ -18,6 +18,7 @@ test "media geometry matches 87x27mm at 300dpi" {
     assert label_length_dots() == 1027
     assert LABEL_WIDTH_DOTS == 318
     assert LABEL_LENGTH_DOTS == 1027
+    assert leading_deadzone_dots() == 71
 }
 
 test "raster rotation maps label corners onto the head and feed" {
@@ -27,7 +28,7 @@ test "raster rotation maps label corners onto the head and feed" {
     paint_black(mut pixels, 4, 2, 3, 255) // head dot 4, feed line 2
     paint_black(mut pixels, 4, 3, 4, 255) // head dot 3, feed line 3
     let png = image.png_encode(image.Image { w: 4, h: 8, pixels })?
-    let raster = raster_from_png(png, 16, 8, 4)?
+    let raster = raster_from_png_with_inset(png, 16, 8, 4, 0)?
     assert raster.width_lines == 4
     assert raster.data.len() == 8
     assert std.bytes.eq(raster.data, [
@@ -42,7 +43,7 @@ test "transparent dark pixels composite onto white" {
     let pixels = blank_rgba(4, 8)
     paint_black(mut pixels, 4, 0, 0, 0)
     let png = image.png_encode(image.Image { w: 4, h: 8, pixels })?
-    let raster = raster_from_png(png, 16, 8, 4)?
+    let raster = raster_from_png_with_inset(png, 16, 8, 4, 0)?
     for b in raster.data {
         assert b == 0
     }
@@ -51,34 +52,57 @@ test "transparent dark pixels composite onto white" {
 test "raster rejects dimensions that do not match the label geometry" {
     let pixels = blank_rgba(4, 8)
     let png = image.png_encode(image.Image { w: 4, h: 8, pixels })?
-    let bad = try { raster_from_png(png, 16, 8, 5)?; false } catch {
+    let bad = try { raster_from_png_with_inset(png, 16, 8, 5, 0)?; false } catch {
         RasterError.Dimensions { got_w, got_h, want_w, want_h } => {
             got_w == 4 && got_h == 8 && want_w == 5 && want_h == 8
         },
         _ => ?,
     }
     assert bad
-    let too_wide = try { raster_from_png(png, 8, 9, 4)?; false } catch {
+    let too_wide = try { raster_from_png_with_inset(png, 8, 9, 4, 0)?; false } catch {
         RasterError.MediaTooWide { .. } => true,
         _ => ?,
     }
     assert too_wide
-    let bad_head = try { raster_from_png(png, 12, 8, 4)?; false } catch {
+    let bad_head = try { raster_from_png_with_inset(png, 12, 8, 4, 0)?; false } catch {
         RasterError.BadHead { .. } => true,
         _ => ?,
     }
     assert bad_head
 }
 
-test "real 87x27mm label converts to 1027 LW5 lines" {
+test "real 87x27mm label drops the 6mm leading dead zone" {
     let pixels = blank_rgba(1027, 318)
     let png = image.png_encode(image.Image { w: 1027, h: 318, pixels })?
     let raster = raster_from_png(png, 672, 318, 1027)?
-    assert raster.width_lines == 1027
-    assert raster.data.len() == 1027 * 84
+    assert raster.width_lines == 956
+    assert raster.data.len() == 956 * 84
     for b in raster.data {
         assert b == 0
     }
+}
+
+test "raster inset skips leading design lines and keeps later lines" {
+    let pixels = blank_rgba(4, 8)
+    paint_black(mut pixels, 4, 1, 3, 255) // inside dead zone: dropped
+    paint_black(mut pixels, 4, 2, 3, 255) // first emitted line
+    let png = image.png_encode(image.Image { w: 4, h: 8, pixels })?
+    let raster = raster_from_png_with_inset(png, 16, 8, 4, 2)?
+    assert raster.width_lines == 2
+    assert std.bytes.eq(raster.data, [
+        0x08, 0x00,
+        0x00, 0x00,
+    ])
+}
+
+test "raster rejects an inset that consumes the label" {
+    let pixels = blank_rgba(4, 8)
+    let png = image.png_encode(image.Image { w: 4, h: 8, pixels })?
+    let too_large = try { raster_from_png_with_inset(png, 16, 8, 4, 4)?; false } catch {
+        RasterError.LeadingTooLarge { leading_dots, feed_len } => leading_dots == 4 && feed_len == 4,
+        _ => ?,
+    }
+    assert too_large
 }
 
 test "centered 89x28 media remains centered on the 550 print head" {
@@ -86,8 +110,8 @@ test "centered 89x28 media remains centered on the 550 print head" {
     paint_black(mut pixels, 1051, 525, 164, 255)
     let png = image.png_encode(image.Image { w: 1051, h: 330, pixels })?
     let raster = raster_from_png(png, 672, 330, 1051)?
-    assert raster.width_lines == 1051
-    let row: u64 = 525 * 84
+    assert raster.width_lines == 980
+    let row: u64 = (525 - 71) * 84
     let idx: u64 = row + 20
     let target: u8 = raster.data[idx]
     let mask: u8 = 0x04

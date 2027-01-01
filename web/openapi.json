@@ -3,7 +3,7 @@
   "info": {
     "title": "DYMO LabelWriter 550 Server API",
     "version": "0.2.0",
-    "description": "Local HTTP API for designing labels, managing saved designs, submitting print jobs to the queue, and inspecting printer status. The browser app uses the same endpoints. API token auth is optional; when DYMO_API_TOKEN is set, send Authorization: Bearer <token> for /api/*."
+    "description": "Local HTTP API for designing labels, managing saved designs, submitting print jobs to the queue, and inspecting printer status. The browser app uses the same endpoints. API token auth is optional; when DYMO_API_TOKEN is set, send Authorization: Bearer <token> for /api/*. Label PNGs use the full label geometry; the LW 550's leading 6 mm (71 dots) is unprintable and the raster converter drops that strip so remaining feed coordinates match physical label positions."
   },
   "servers": [
     {

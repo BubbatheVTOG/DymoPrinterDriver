@@ -4,6 +4,7 @@
 
   const PX_PER_MM = 300 / 25.4;
   const SAFE_MARGIN_MM = 2;
+  const LEADING_DEADZONE_MM = 6;
   const FONTS = [
     ['sans-serif', 'Sans'],
     ['"DejaVu Sans", Arial, sans-serif', 'DejaVu Sans'],
@@ -21,6 +22,10 @@
 
   function mmToPx(mm) {
     return Math.floor(Number(mm) * PX_PER_MM);
+  }
+
+  function leadingDeadzonePx() {
+    return Math.round(LEADING_DEADZONE_MM * PX_PER_MM);
   }
 
   function safeMarginMm(design) {
@@ -118,22 +123,9 @@
     return near(a.width_mm, b.width_mm) && near(a.length_mm, b.length_mm);
   }
 
-  function fitDesignToSize(raw, widthMm, lengthMm) {
-    const source = sanitizeDesign(raw);
-    const width = Number(widthMm);
-    const length = Number(lengthMm);
-    if (!Number.isFinite(width) || !Number.isFinite(length)) return source;
-    const target = blankDesign();
-    target.name = source.name;
-    target.width_mm = width;
-    target.length_mm = length;
-    const srcDims = designDims(source);
-    const tgtDims = designDims(target);
-    const scale = Math.min(tgtDims.w / Math.max(1, srcDims.w), tgtDims.h / Math.max(1, srcDims.h));
-    const offX = (tgtDims.w - srcDims.w * scale) / 2;
-    const offY = (tgtDims.h - srcDims.h * scale) / 2;
+  function scaleElements(elements, scale, offX, offY) {
     const scaled = (v) => v * scale;
-    target.elements = source.elements.map((orig) => {
+    return elements.map((orig) => {
       const el = cloneElement(orig);
       if (el.type === 'line') {
         el.x1 = Math.round(scaled(el.x1) + offX);
@@ -156,6 +148,72 @@
       }
       return normalizeElement(el);
     });
+  }
+
+  function fitDesignToSize(raw, widthMm, lengthMm) {
+    const source = sanitizeDesign(raw);
+    const width = Number(widthMm);
+    const length = Number(lengthMm);
+    if (!Number.isFinite(width) || !Number.isFinite(length)) return source;
+    const target = blankDesign();
+    target.name = source.name;
+    target.width_mm = width;
+    target.length_mm = length;
+    const srcDims = designDims(source);
+    const tgtDims = designDims(target);
+    const scale = Math.min(tgtDims.w / Math.max(1, srcDims.w), tgtDims.h / Math.max(1, srcDims.h));
+    const offX = (tgtDims.w - srcDims.w * scale) / 2;
+    const offY = (tgtDims.h - srcDims.h * scale) / 2;
+    target.elements = scaleElements(source.elements, scale, offX, offY);
+    return sanitizeDesign(target);
+  }
+
+  function elementHorizontalSpan(el) {
+    if (el.type === 'line') {
+      return { left: Math.min(el.x1, el.x2), right: Math.max(el.x1, el.x2) };
+    }
+    if (el.type === 'text') {
+      const lines = String(el.text || '').split('\n');
+      const chars = Math.max(1, ...lines.map((line) => line.length));
+      const width = chars * el.fontSize * (el.bold ? 0.65 : 0.60);
+      return { left: el.x, right: el.x + width };
+    }
+    return { left: el.x, right: el.x + el.w };
+  }
+
+  function fitToPrintableArea(raw) {
+    const design = sanitizeDesign(raw);
+    const dims = designDims(design);
+    const deadzone = leadingDeadzonePx();
+    if (deadzone <= 0 || deadzone >= dims.w || !design.elements.length) return design;
+    let left = Infinity;
+    let right = -Infinity;
+    for (const el of design.elements) {
+      const span = elementHorizontalSpan(el);
+      left = Math.min(left, span.left);
+      right = Math.max(right, span.right);
+    }
+    const delta = deadzone - left;
+    const span = Math.max(1, right - left);
+    if (right + delta <= dims.w + 0.5) {
+      const shifted = cloneElement(design);
+      shifted.elements = design.elements.map((orig) => {
+        const el = cloneElement(orig);
+        if (el.type === 'line') {
+          el.x1 = Math.round(el.x1 + delta);
+          el.x2 = Math.round(el.x2 + delta);
+        } else {
+          el.x = Math.round(el.x + delta);
+        }
+        return normalizeElement(el);
+      });
+      return sanitizeDesign(shifted);
+    }
+    const scale = Math.max(0.01, (dims.w - deadzone) / span);
+    const offX = deadzone - left * scale;
+    const offY = (dims.h - dims.h * scale) / 2;
+    const target = cloneElement(design);
+    target.elements = scaleElements(design.elements, scale, offX, offY);
     return sanitizeDesign(target);
   }
 
@@ -194,10 +252,12 @@
   root.DymoModel = {
     PX_PER_MM,
     SAFE_MARGIN_MM,
+    LEADING_DEADZONE_MM,
     FONTS,
     clamp,
     uid,
     mmToPx,
+    leadingDeadzonePx,
     safeMarginMm,
     blankDesign,
     designDims,
@@ -209,5 +269,6 @@
     mediaForSku,
     sizesCompatible,
     fitDesignToSize,
+    fitToPrintableArea,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -3,7 +3,7 @@
   'use strict';
 
   const {
-    PX_PER_MM, FONTS, clamp, uid, mmToPx, safeMarginMm, blankDesign,
+    PX_PER_MM, FONTS, clamp, uid, mmToPx, leadingDeadzonePx, safeMarginMm, blankDesign,
     designDims, isSafeImageDataUrl, normalizeElement, sanitizeDesign, cloneElement, cloneElements,
     mediaForSku, sizesCompatible, fitDesignToSize,
   } = window.DymoModel;
@@ -371,8 +371,18 @@
   }
 
   async function validateDesignForPrint(design) {
+    const deadzone = leadingDeadzonePx();
     for (const el of design.elements) {
       if (el.visible === false) continue;
+      if (deadzone > 0) {
+        const b = elementAABB(el);
+        if (b.x < deadzone - 0.5) {
+          const snippet = el.type === 'text'
+            ? `"${String(el.text || 'Text').split('\n')[0].slice(0, 24)}"`
+            : el.type;
+          throw new Error(`${snippet} extends into the ${fmtNumber(deadzone / PX_PER_MM)} mm unprintable leading strip — move or resize it`);
+        }
+      }
       if (el.type === 'qr') {
         const payload = qrPayload(el);
         try {
@@ -658,13 +668,22 @@
     ctx.clearRect(0, 0, dims.w, dims.h);
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, dims.w, dims.h);
+    const deadzone = leadingDeadzonePx();
     if (state.printPreview) {
+      ctx.save();
+      if (deadzone > 0 && deadzone < dims.w) {
+        ctx.beginPath();
+        ctx.rect(deadzone, 0, dims.w - deadzone, dims.h);
+        ctx.clip();
+      }
       for (const el of state.design.elements) {
         if (el.visible !== false) drawElement(ctx, el);
       }
+      ctx.restore();
       return;
     }
     drawGrid(ctx, dims);
+    drawLeadingDeadzone(ctx, dims);
     if (state.showMargins) drawSafeMargins(ctx, dims);
     for (const el of state.design.elements) {
       if (el.visible !== false) drawElement(ctx, el);
@@ -676,6 +695,22 @@
     if (state.snapGuides) drawSnapGuides(ctx);
     if (state.marquee) drawMarquee(ctx);
     scheduleRulerDraw();
+  }
+
+  function drawLeadingDeadzone(c, dims) {
+    const deadzone = leadingDeadzonePx();
+    if (deadzone <= 0 || deadzone >= dims.w) return;
+    c.save();
+    c.fillStyle = 'rgba(100, 116, 139, 0.10)';
+    c.fillRect(0, 0, deadzone, dims.h);
+    c.strokeStyle = 'rgba(71, 85, 105, 0.55)';
+    c.lineWidth = 1.5;
+    c.setLineDash([5, 4]);
+    c.beginPath();
+    c.moveTo(deadzone + 0.5, 0);
+    c.lineTo(deadzone + 0.5, dims.h);
+    c.stroke();
+    c.restore();
   }
 
   function drawSafeMargins(c, dims) {
@@ -756,9 +791,17 @@
     if (editor) drawGrid(c, dims);
     const prev = _metricCtx;
     _metricCtx = c;
+    const deadzone = leadingDeadzonePx();
+    c.save();
+    if (deadzone > 0 && deadzone < dims.w) {
+      c.beginPath();
+      c.rect(deadzone, 0, dims.w - deadzone, dims.h);
+      c.clip();
+    }
     for (const el of design.elements) {
       if (el.visible !== false) drawElement(c, el);
     }
+    c.restore();
     _metricCtx = prev;
     if (editor) {
       const sel = selectedElements();
@@ -881,8 +924,8 @@
     $('canvas-caption').textContent = state.printPreview
       ? 'Clean print preview · guides hidden · exit preview to edit'
       : mobile
-        ? '300 DPI print preview · drag empty space to pan · tap Edit for properties'
-        : '300 DPI print preview · drag to move · Shift-drag marquee · right-click actions';
+        ? '300 DPI print preview · left 6 mm shaded strip is unprintable · tap Edit for properties'
+        : '300 DPI print preview · left 6 mm shaded strip is unprintable · drag to move · Shift-drag marquee';
   }
 
   // ---- Element creation and editing ----------------------------------------
@@ -1493,8 +1536,10 @@
   function snapTargets(excludeIds) {
     const dims = designDims(state.design);
     const margin = mmToPx(safeMarginMm(state.design));
+    const deadzone = leadingDeadzonePx();
     const xs = [0, dims.w / 2, dims.w];
     const ys = [0, dims.h / 2, dims.h];
+    if (deadzone > 0) xs.push(deadzone);
     if (margin > 0) {
       xs.push(margin, dims.w - margin);
       ys.push(margin, dims.h - margin);

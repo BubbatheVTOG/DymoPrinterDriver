@@ -350,6 +350,11 @@ Default media is the 87 × 27 mm printable area of an address label: 27 mm
 across the 57 mm print head (318 dots at 300 DPI) and 87 mm along the feed
 (1027 dots). Media width is placed at head dot 0; the design canvas is
 `length_px × width_px`, rotated 90° clockwise into the printer's raster layout.
+The LW 550 chassis parks the print head past the leading edge: the first 6 mm
+(71 dots) of the feed is unprintable. The editor shades that strip, templates
+are fitted inside the printable area, print export/preview clips it, and the
+driver drops those raster lines so printed feed coordinates match design
+coordinates.
 
 - Job: `ESC s <job id u32LE>` … `ESC n <index u16LE>` `ESC D <bpp=1> <align=2>
   <width u32LE=feed lines> <width u32LE=head dots>` <print data> `ESC G`

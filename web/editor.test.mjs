@@ -74,6 +74,19 @@ test('printer media mapping, compatibility and fit-to-size centering', () => {
   assert.equal(address.elements.length, 5);
 });
 
+
+test('leading dead zone matches driver geometry and templates stay out of it', () => {
+  assert.equal(M.LEADING_DEADZONE_MM, 6);
+  assert.equal(M.leadingDeadzonePx(), 71);
+  for (const tpl of T.list()) {
+    const design = T.build(tpl.id, { width_mm: 27, length_mm: 87 });
+    for (const el of design.elements) {
+      const left = el.type === 'line' ? Math.min(el.x1, el.x2) : el.x;
+      assert.ok(left >= 71, `${tpl.id}/${el.id} starts inside the unprintable leading strip`);
+    }
+  }
+});
+
 test('geometry handles rotation, AABB, snapping and alignment', () => {
   const p = G.rotatePoint(10, 0, 0, 0, 90);
   assert.ok(Math.abs(p.x) < 1e-6 && Math.abs(p.y - 10) < 1e-6);
