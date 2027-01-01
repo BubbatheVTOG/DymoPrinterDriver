@@ -103,6 +103,7 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 │   ├── templates.js       # 22 starter templates + calibration pattern
 │   ├── io.js              # JSON/PNG export and file import helpers
 │   ├── rulers.js          # millimeter ruler canvas renderers
+│   ├── view.js            # zoom/pinch math and touch selection metrics
 │   ├── qr.js              # offline QR encoder (byte mode, v1-10, ECC L/M/Q/H)
 │   └── *.test.mjs         # QR, model, geometry, template and IO tests
 ├── docs/images/           # README screenshots, gallery and graphics
@@ -192,7 +193,9 @@ blood run dymo.main -- print "HELLO"
   mailing (address, return address, mailing, 5XL shipping), home (pantry, use-by,
   garden, gift, moving), office (asset, bin, shelf, binder, inspection, library),
   events (Wi-Fi, visitor, name badge), retail (price), and safety/warning use
-  cases. See the [template gallery](#template-gallery).
+  cases. The picker lists templates compatible with the current/printer media
+  first, then `---`, then other sizes; compatible templates are fitted to the
+  current label size when applied. See the [template gallery](#template-gallery).
 - **Design files and drafts** — export/import label JSON, export a 300 DPI PNG,
   and autosave unsaved work to browser storage with recovery after reload.
 - **Print calibration** — the Printer tab can queue a generated calibration
@@ -202,7 +205,10 @@ blood run dymo.main -- print "HELLO"
   correction L/M/Q/H. Encoding happens offline in `web/qr.js`.
 - **Label sizes** — presets plus custom width (across the print head, 5–105 mm;
   56 mm max on the 672-dot 550/550 Turbo, 105 mm on the 1248-dot 5XL) and
-  length (10–200 mm) in 0.1 mm steps. Includes a 5XL shipping preset. Default is the 87×27 mm label
+  length (10–200 mm) in 0.1 mm steps. Includes a 5XL shipping preset. When the
+  printer reports a known media SKU (for example `30252` → 89 × 28 mm address
+  labels), the label size locks to that media by default; use **Unlock size** to
+  override deliberately. Without printer media the fallback is 87×27 mm
   (1027×318 px at 300 DPI). The browser exports the exact label PNG and the
   server validates its dimensions against the job geometry.
 - **Saved labels** — save, reopen, delete, and quick-print saved designs.
@@ -218,10 +224,13 @@ blood run dymo.main -- print "HELLO"
   printer is offline or asleep, the last known state from SQLite is shown with
   a cached badge.
 - **Phone and tablet layout** — at or below 1024 px the editor switches to a
-  touch workspace with a bottom navigation bar, slide-up sheets for elements,
-  saved labels, inspector, queue and printer status, larger touch targets, and
-  drag-to-pan canvas scrolling; native pinch-zoom over the canvas is disabled
-  in favour of the Zoom selector. Desktop keeps the three-column layout.
+  touch workspace with a bottom navigation bar, collapsible slide-up sheets,
+  larger screen-space selection handles, a compact toolbar, tap-to-place from
+  the palette (image opens Photos/Files), on-screen nudge controls, two-finger
+  pinch zoom plus +/- buttons, long-press context menu, keyboard/desktop
+  clipboard image paste,
+  larger touch targets and drag-to-pan canvas scrolling. Desktop keeps the
+  three-column layout.
 
 ## Logging and diagnostics
 

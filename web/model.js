@@ -97,6 +97,68 @@
     return out;
   }
 
+  const SKU_MEDIA = {
+    '30251': { name: 'Address 89 × 28 mm', width_mm: 28, length_mm: 89 },
+    '30252': { name: 'Address 89 × 28 mm', width_mm: 28, length_mm: 89 },
+    '30254': { name: 'Address 89 × 28 mm', width_mm: 28, length_mm: 89 },
+    '30320': { name: 'Address 89 × 28 mm', width_mm: 28, length_mm: 89 },
+    '30340': { name: 'Address 89 × 28 mm', width_mm: 28, length_mm: 89 },
+    '99010': { name: 'Address 89 × 28 mm', width_mm: 28, length_mm: 89 },
+  };
+
+  function mediaForSku(sku) {
+    const key = String(sku || '').trim();
+    const media = SKU_MEDIA[key];
+    return media ? { sku: key, ...media } : null;
+  }
+
+  function sizesCompatible(a, b) {
+    if (!a || !b) return false;
+    const near = (x, y) => Math.abs(Number(x) - Number(y)) <= Math.max(3, Math.max(Number(x), Number(y)) * 0.1);
+    return near(a.width_mm, b.width_mm) && near(a.length_mm, b.length_mm);
+  }
+
+  function fitDesignToSize(raw, widthMm, lengthMm) {
+    const source = sanitizeDesign(raw);
+    const width = Number(widthMm);
+    const length = Number(lengthMm);
+    if (!Number.isFinite(width) || !Number.isFinite(length)) return source;
+    const target = blankDesign();
+    target.name = source.name;
+    target.width_mm = width;
+    target.length_mm = length;
+    const srcDims = designDims(source);
+    const tgtDims = designDims(target);
+    const scale = Math.min(tgtDims.w / Math.max(1, srcDims.w), tgtDims.h / Math.max(1, srcDims.h));
+    const offX = (tgtDims.w - srcDims.w * scale) / 2;
+    const offY = (tgtDims.h - srcDims.h * scale) / 2;
+    const scaled = (v) => v * scale;
+    target.elements = source.elements.map((orig) => {
+      const el = cloneElement(orig);
+      if (el.type === 'line') {
+        el.x1 = Math.round(scaled(el.x1) + offX);
+        el.x2 = Math.round(scaled(el.x2) + offX);
+        el.y1 = Math.round(scaled(el.y1) + offY);
+        el.y2 = Math.round(scaled(el.y2) + offY);
+        el.strokeWidth = Math.max(1, Math.round(scaled(el.strokeWidth || 1)));
+      } else {
+        el.x = Math.round(scaled(el.x) + offX);
+        el.y = Math.round(scaled(el.y) + offY);
+        if (el.type === 'text') {
+          el.fontSize = Math.max(4, Math.round(scaled(el.fontSize)));
+          if (el.wrapWidth) el.wrapWidth = Math.round(scaled(el.wrapWidth));
+        } else {
+          el.w = Math.max(1, Math.round(scaled(el.w)));
+          el.h = Math.max(1, Math.round(scaled(el.h)));
+          if (el.strokeWidth != null) el.strokeWidth = Math.max(0, Math.round(scaled(el.strokeWidth)));
+          if (el.radius) el.radius = Math.max(0, Math.round(scaled(el.radius)));
+        }
+      }
+      return normalizeElement(el);
+    });
+    return sanitizeDesign(target);
+  }
+
   function cloneElement(el) {
     return JSON.parse(JSON.stringify(el));
   }
@@ -144,5 +206,8 @@
     sanitizeDesign,
     cloneElement,
     cloneElements,
+    mediaForSku,
+    sizesCompatible,
+    fitDesignToSize,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

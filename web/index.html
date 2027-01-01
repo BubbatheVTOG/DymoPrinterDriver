@@ -51,6 +51,7 @@
       <aside class="panel panel-left" id="panel-left" tabindex="-1">
         <div class="mobile-sheet-head">
           <strong id="mobile-sheet-title">Elements &amp; labels</strong>
+          <button class="icon-btn mobile-sheet-collapse" type="button" data-mobile-collapse aria-controls="panel-left" aria-expanded="true" aria-label="Collapse panel" title="Collapse panel">⌄</button>
           <button class="btn btn-quiet btn-small" type="button" data-mobile-close>Done</button>
         </div>
         <section class="panel-section" id="section-elements">
@@ -70,7 +71,7 @@
             <button class="palette-item" type="button" draggable="true" data-add="line">
               <span class="palette-icon"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M4 17L20 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span><span>Line</span>
             </button>
-            <button class="palette-item" type="button" data-add="image">
+            <button class="palette-item" type="button" data-add="image" title="Choose an image from Photos or Files">
               <span class="palette-icon"><svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4 17l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span><span>Image</span>
             </button>
             <button class="palette-item" type="button" draggable="true" data-add="qr">
@@ -99,6 +100,10 @@
 
         <section class="panel-section size-section">
           <div class="section-head"><h2>Label size</h2></div>
+          <div class="size-lock-row" id="size-lock-row" hidden>
+            <span id="size-lock-note"></span>
+            <button id="btn-toggle-size-lock" class="btn btn-quiet btn-small" type="button">Unlock size</button>
+          </div>
           <label class="field">
             <span>Preset</span>
             <select id="size-preset"></select>
@@ -135,19 +140,24 @@
           </div>
           <div class="toolbar-divider"></div>
           <div class="toolbar-group">
-            <button id="btn-group" class="tool-btn" type="button" title="Group selection (Ctrl+G)">Group</button>
-            <button id="btn-ungroup" class="tool-btn" type="button" title="Ungroup selection (Ctrl+Shift+G)">Ungroup</button>
-            <button id="btn-rotate" class="tool-btn" type="button" title="Rotate selection 90°">Rotate 90°</button>
-            <button id="btn-select-multi" class="tool-btn toggle" type="button" aria-pressed="false" title="Tap elements to add/remove from selection">Multi</button>
+            <button id="btn-group" class="tool-btn desktop-only" type="button" title="Group selection (Ctrl+G)">Group</button>
+            <button id="btn-ungroup" class="tool-btn desktop-only" type="button" title="Ungroup selection (Ctrl+Shift+G)">Ungroup</button>
+            <button id="btn-rotate" class="tool-btn desktop-only" type="button" title="Rotate selection 90°">Rotate 90°</button>
+            <button id="btn-select-multi" class="tool-btn desktop-only toggle" type="button" aria-pressed="false" title="Tap elements to add/remove from selection">Multi</button>
           </div>
           <div class="toolbar-divider"></div>
           <div class="toolbar-group">
-            <button id="btn-toggle-snap" class="tool-btn toggle active" type="button" aria-pressed="true" title="Snap to guides">Snap</button>
-            <button id="btn-toggle-rulers" class="tool-btn toggle active" type="button" aria-pressed="true" title="Show rulers">Rulers</button>
-            <button id="btn-toggle-margins" class="tool-btn toggle active" type="button" aria-pressed="true" title="Show safe margins">Safe area</button>
+            <button id="btn-toggle-snap" class="tool-btn desktop-only toggle active" type="button" aria-pressed="true" title="Snap to guides">Snap</button>
+            <button id="btn-toggle-rulers" class="tool-btn desktop-only toggle active" type="button" aria-pressed="true" title="Show rulers">Rulers</button>
+            <button id="btn-toggle-margins" class="tool-btn desktop-only toggle active" type="button" aria-pressed="true" title="Show safe margins">Safe area</button>
           </div>
           <div class="toolbar-spacer"></div>
-          <label class="zoom-field"><span>Zoom</span><select id="zoom-select"><option value="fit">Fit</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option></select></label>
+          <div class="zoom-field">
+            <span>Zoom</span>
+            <button id="btn-zoom-out" class="icon-btn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+            <select id="zoom-select" aria-label="Zoom"><option value="fit">Fit</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option></select>
+            <button id="btn-zoom-in" class="icon-btn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          </div>
           <div class="label-chip" id="canvas-dims">87 × 27 mm · 1027 × 318 px</div>
         </div>
         <div class="canvas-scroll" id="canvas-scroll">
@@ -161,11 +171,16 @@
             <div class="canvas-caption" id="canvas-caption">300 DPI print preview · drag elements to move · corner handles to resize</div>
           </div>
         </div>
+        <div id="place-hint" class="place-hint hidden">
+          <span id="place-hint-text" role="status" aria-live="polite">Tap the label to place</span>
+          <button id="btn-cancel-place" class="btn btn-quiet btn-small" type="button">Cancel</button>
+        </div>
       </section>
 
       <aside class="panel panel-right" id="panel-right" tabindex="-1">
         <div class="mobile-sheet-head">
           <strong id="mobile-right-title">Edit label</strong>
+          <button class="icon-btn mobile-sheet-collapse" type="button" data-mobile-collapse aria-controls="panel-right" aria-expanded="true" aria-label="Collapse panel" title="Collapse panel">⌄</button>
           <button class="btn btn-quiet btn-small" type="button" data-mobile-close>Done</button>
         </div>
         <div class="tabs" role="tablist">
@@ -180,6 +195,31 @@
               <p id="inspector-empty-text">Select an element to edit it, or drag something from the left.</p>
             </div>
             <div id="inspector" class="inspector hidden"></div>
+            <div class="mobile-nudge hidden" id="mobile-nudge">
+              <div class="section-head">
+                <h2>Nudge selected</h2>
+                <label class="nudge-step"><span>Step</span><select id="nudge-step"><option value="1">1 px</option><option value="10">10 px</option><option value="20">20 px</option></select></label>
+              </div>
+              <div class="nudge-pad">
+                <button type="button" data-nudge="up" aria-label="Nudge up" title="Nudge up">↑</button>
+                <button type="button" data-nudge="left" aria-label="Nudge left" title="Nudge left">←</button>
+                <button type="button" data-nudge="down" aria-label="Nudge down" title="Nudge down">↓</button>
+                <button type="button" data-nudge="right" aria-label="Nudge right" title="Nudge right">→</button>
+              </div>
+            </div>
+            <div class="mobile-edit-tools" id="mobile-edit-tools">
+              <div class="field-grid two">
+                <button id="m-btn-select-multi" class="btn btn-subtle toggle-btn" type="button" aria-pressed="false">Multi-select</button>
+                <button id="m-btn-rotate" class="btn btn-subtle" type="button">Rotate 90°</button>
+                <button id="m-btn-group" class="btn btn-subtle" type="button">Group</button>
+                <button id="m-btn-ungroup" class="btn btn-subtle" type="button">Ungroup</button>
+              </div>
+              <div class="mobile-view-toggles">
+                <button id="m-btn-snap" class="btn btn-quiet toggle-btn" type="button" aria-pressed="true">Snap</button>
+                <button id="m-btn-rulers" class="btn btn-quiet toggle-btn" type="button" aria-pressed="true">Rulers</button>
+                <button id="m-btn-margins" class="btn btn-quiet toggle-btn" type="button" aria-pressed="true">Safe area</button>
+              </div>
+            </div>
             <section class="layers-section">
               <div class="section-head"><h2>Layers</h2><span class="muted" id="layer-count"></span></div>
               <div id="layer-list" class="layer-list"></div>
@@ -243,6 +283,7 @@
   <script src="/templates.js"></script>
   <script src="/io.js"></script>
   <script src="/rulers.js"></script>
+  <script src="/view.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

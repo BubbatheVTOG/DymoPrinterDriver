@@ -391,6 +391,17 @@
     { id: 'calibration', name: 'Calibration test — current size', build: (dims) => buildCalibration(dims && dims.width_mm, dims && dims.length_mm) },
   ];
 
+  function buildForSize(id, dims) {
+    if (id === 'calibration') {
+      return buildCalibration(dims && dims.width_mm ? dims.width_mm : 27, dims && dims.length_mm ? dims.length_mm : 87);
+    }
+    const natural = root.DymoTemplates.build(id);
+    if (!natural) return null;
+    if (!dims || !dims.width_mm || !dims.length_mm) return natural;
+    if (!M.sizesCompatible(natural, dims)) return natural;
+    return M.fitDesignToSize(natural, Number(dims.width_mm), Number(dims.length_mm));
+  }
+
   root.DymoTemplates = {
     list: () => LIST.map(({ id, name }) => ({ id, name })),
     build(id, dims) {
@@ -400,6 +411,12 @@
         return buildCalibration(dims && dims.width_mm ? dims.width_mm : 27, dims && dims.length_mm ? dims.length_mm : 87);
       }
       return item.build();
+    },
+    buildForSize,
+    isCompatible(id, dims) {
+      if (id === 'calibration') return true;
+      const natural = root.DymoTemplates.build(id);
+      return !!(natural && dims && M.sizesCompatible(natural, dims));
     },
     buildCalibration,
   };

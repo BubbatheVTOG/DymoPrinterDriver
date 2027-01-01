@@ -9,6 +9,7 @@ require('./templates.js');
 require('./io.js');
 require('./rulers.js');
 require('./qr.js');
+require('./view.js');
 
 const M = globalThis.DymoModel;
 const G = globalThis.DymoGeometry;
@@ -47,6 +48,30 @@ test('model cloneElements remaps ids and groups while offsetting geometry', () =
   assert.equal(copies[0].x, 15);
   assert.equal(copies[1].x1, 6);
   assert.equal(copies[0].locked, false);
+});
+
+test('printer media mapping, compatibility and fit-to-size centering', () => {
+  const media = M.mediaForSku('30252');
+  assert.equal(media.width_mm, 28);
+  assert.equal(media.length_mm, 89);
+  assert.equal(M.mediaForSku('unknown'), null);
+  assert.equal(M.sizesCompatible({ width_mm: 27, length_mm: 87 }, media), true);
+  assert.equal(M.sizesCompatible({ width_mm: 12, length_mm: 47 }, media), false);
+  const source = M.sanitizeDesign({
+    name: 'Centered', width_mm: 27, length_mm: 87,
+    elements: [{ id: 'r', type: 'rect', x: 388, y: 109, w: 250, h: 100, strokeWidth: 0, fill: true }],
+  });
+  const fitted = M.fitDesignToSize(source, 28, 89);
+  assert.equal(fitted.width_mm, 28);
+  assert.equal(fitted.length_mm, 89);
+  const targetDims = M.designDims(fitted);
+  const el = fitted.elements[0];
+  assert.ok(Math.abs((el.x + el.w / 2) - targetDims.w / 2) <= 1);
+  assert.ok(Math.abs((el.y + el.h / 2) - targetDims.h / 2) <= 1);
+  const address = T.buildForSize('address', { width_mm: 28, length_mm: 89 });
+  assert.equal(address.width_mm, 28);
+  assert.equal(address.length_mm, 89);
+  assert.equal(address.elements.length, 5);
 });
 
 test('geometry handles rotation, AABB, snapping and alignment', () => {
@@ -123,6 +148,21 @@ test('template layouts stay in bounds, avoid QR collisions and keep QR density',
       }
     }
   }
+});
+
+test('view helpers step/pinch zoom and scale touch selection metrics', () => {
+  const V = globalThis.DymoView;
+  assert.equal(V.nextZoom(34, 1), 50);
+  assert.equal(V.nextZoom(100, -1), 75);
+  assert.equal(V.nextZoom(400, 1), 400);
+  assert.equal(V.nextZoom(17, -1), 15);
+  assert.equal(V.pinchZoom(100, 100, 150), 150);
+  assert.equal(V.pinchZoom(100, 100, 9999), 400);
+  const touch = V.selectionMetrics({ canvasWidth: 1051, displayWidth: 336, touch: true });
+  assert.ok(touch.handle / touch.ratio >= 16);
+  assert.ok(touch.line > 2.2);
+  const desktop = V.selectionMetrics({ canvasWidth: 1051, displayWidth: 600, touch: false });
+  assert.equal(desktop.handle, 11);
 });
 
 test('IO helpers sanitize filenames and decode data URLs', async () => {

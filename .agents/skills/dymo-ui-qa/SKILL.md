@@ -67,7 +67,9 @@ Desktop and mobile:
 - Autosave: edit design or label name, wait >350 ms, reload, assert draft restored
   and dirty indicator visible (`Save •` on mobile).
 - Selection: Shift/Ctrl-click, Shift-drag marquee, Multi toggle on mobile,
-  group/ungroup, rotate 90°, align, duplicate/delete, arrow nudge.
+  group/ungroup, rotate 90°, align, duplicate/delete, arrow nudge, mobile
+  nudge pad, tap-to-place palette flow, pinch/zoom buttons and large touch
+  selection handles.
 - Snapping/rulers/safe area: toggles update `aria-pressed`; move a selected item
   near an edge/other element and confirm it snaps and guides draw.
 - Layers: hide/show and lock/unlock; keyboard focus on the toggled button survives

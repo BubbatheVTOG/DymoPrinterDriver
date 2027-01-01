@@ -80,3 +80,17 @@ test "real 87x27mm label converts to 1027 LW5 lines" {
         assert b == 0
     }
 }
+
+test "centered 89x28 media remains centered on the 550 print head" {
+    let pixels = blank_rgba(1051, 330)
+    paint_black(mut pixels, 1051, 525, 164, 255)
+    let png = image.png_encode(image.Image { w: 1051, h: 330, pixels })?
+    let raster = raster_from_png(png, 672, 330, 1051)?
+    assert raster.width_lines == 1051
+    let row: u64 = 525 * 84
+    let idx: u64 = row + 20
+    let target: u8 = raster.data[idx]
+    let mask: u8 = 0x04
+    let masked: u8 = target & mask
+    assert masked != 0
+}

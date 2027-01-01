@@ -29,12 +29,22 @@
   }
 
   function dataUrlToBlob(dataUrl) {
-    const [head, body] = String(dataUrl || '').split(',');
-    const mime = /^data:([^;]+)/.exec(head || '');
-    const binary = atob(body || '');
+    const text = String(dataUrl || '');
+    const comma = text.indexOf(',');
+    if (comma < 0) throw new Error('invalid data URL: missing comma separator');
+    const head = text.slice(0, comma);
+    const body = text.slice(comma + 1);
+    const mime = /^data:([^;]+)/.exec(head);
+    if (!mime) throw new Error('invalid data URL: missing media type');
+    let binary;
+    try {
+      binary = atob(body);
+    } catch {
+      throw new Error('invalid data URL: malformed base64 payload');
+    }
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    return new Blob([bytes], { type: mime ? mime[1] : 'application/octet-stream' });
+    return new Blob([bytes], { type: mime[1] });
   }
 
   function readFileText(file) {

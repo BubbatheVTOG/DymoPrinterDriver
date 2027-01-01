@@ -48,7 +48,9 @@ Apply these rules when editing `web/templates.js`, label presets or layout math.
 ## Template authoring checklist
 
 1. Choose a supported preset/custom size within limits; the picker name suffix
-   must be `L × W mm` (length first).
+   must be `L × W mm` (length first). Compatible templates should fit onto a
+   printer-locked media size via `DymoModel.fitDesignToSize` (centered, uniform
+   scale) rather than changing the printer label size.
 2. Use shared helpers in `web/templates.js`: `text`, `rect`, `line`, `qr`,
    `finish`; unique `t-*` ids; call `fitFont` for long single-line strings.
 3. Keep borders at safe inset (e.g. 56×32 border `24,24,613,329`; 89×28 border

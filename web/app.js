@@ -5,11 +5,13 @@
   const {
     PX_PER_MM, FONTS, clamp, uid, mmToPx, safeMarginMm, blankDesign,
     designDims, isSafeImageDataUrl, normalizeElement, sanitizeDesign, cloneElement, cloneElements,
+    mediaForSku, sizesCompatible, fitDesignToSize,
   } = window.DymoModel;
   const Geometry = window.DymoGeometry;
   const Templates = window.DymoTemplates;
   const IO = window.DymoIO;
   const Rulers = window.DymoRulers;
+  const View = window.DymoView;
 
   const state = {
     config: {
@@ -28,6 +30,8 @@
     },
     design: blankDesign(),
     labelId: null,
+    printerMedia: null,
+    mediaLocked: true,
     selectedIds: [],
     clipboard: null,
     snapEnabled: true,
@@ -37,6 +41,7 @@
     showMargins: true,
     snapGuides: null,
     marquee: null,
+    pendingPlaceType: null,
     labels: [],
     jobs: [],
     printer: null,
@@ -68,6 +73,8 @@
   const canvas = $('editor-canvas');
   const ctx = canvas.getContext('2d');
   const labelNameInput = $('label-name');
+  const activeTouchPoints = new Map();
+  let pinchGesture = null;
 
   function h(tag, attrs, ...children) {
     const node = document.createElement(tag);
@@ -249,6 +256,8 @@
     updateToolbar();
     updateDirtyIndicator();
     applyZoom();
+    updateMediaLockUI();
+    populateTemplates();
   }
 
   function selectedElements() {
@@ -676,25 +685,34 @@
     });
   }
 
+  function selectionStyle() {
+    return View.selectionMetrics({
+      canvasWidth: canvas.width,
+      displayWidth: canvas.getBoundingClientRect().width,
+      touch: coarsePointer.matches || mobileLayout.matches,
+    });
+  }
+
   function drawSelection(c, el, opts = {}) {
     const b = elementBounds(el);
     const handles = opts.handles !== false;
+    const ui = selectionStyle();
     c.save();
     if (opts.group) c.strokeStyle = '#0f9f6e';
     else c.strokeStyle = el.locked ? '#6b7280' : '#4f46e5';
-    c.lineWidth = 2.2;
-    c.setLineDash([7, 5]);
+    c.lineWidth = ui.line;
+    c.setLineDash(ui.dash);
     rotateContext(c, el);
-    c.strokeRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6);
+    c.strokeRect(b.x - ui.inset, b.y - ui.inset, b.w + ui.inset * 2, b.h + ui.inset * 2);
     c.restore();
     if (!handles) return;
     c.save();
-    const size = 11;
+    const size = ui.handle;
     for (const [, hx, hy] of elementHandlePoints(el)) {
       c.fillStyle = '#fff';
       c.fillRect(hx - size / 2, hy - size / 2, size, size);
       c.strokeStyle = el.locked ? '#6b7280' : '#4f46e5';
-      c.lineWidth = 2.2;
+      c.lineWidth = ui.handleLine;
       c.strokeRect(hx - size / 2, hy - size / 2, size, size);
     }
     c.restore();
@@ -744,11 +762,13 @@
   function drawGroupSelection(c, elements) {
     const b = selectionBounds(elements);
     if (!b) return;
+    const ui = selectionStyle();
+    const inset = ui.inset + 2;
     c.save();
     c.strokeStyle = '#0f9f6e';
-    c.lineWidth = 2;
-    c.setLineDash([4, 4]);
-    c.strokeRect(b.x - 5, b.y - 5, b.w + 10, b.h + 10);
+    c.lineWidth = ui.touch ? ui.line : 2;
+    c.setLineDash(ui.touch ? ui.dash : [4, 4]);
+    c.strokeRect(b.x - inset, b.y - inset, b.w + inset * 2, b.h + inset * 2);
     c.restore();
   }
 
@@ -848,6 +868,45 @@
     requestAnimationFrame(updateRulers);
   }
 
+  function zoomPercent() {
+    if (state.zoom === 'fit') {
+      const rect = canvas.getBoundingClientRect();
+      return clamp(Math.round(rect.width / Math.max(1, canvas.width) * 100), View.MIN_ZOOM, View.MAX_ZOOM);
+    }
+    return clamp(Number(state.zoom) || 100, View.MIN_ZOOM, View.MAX_ZOOM);
+  }
+
+  function ensureZoomOption(pct) {
+    const sel = $('zoom-select');
+    if (!sel) return;
+    const value = String(pct);
+    if (['fit', '100', '150', '200'].includes(value)) {
+      sel.querySelectorAll('option[data-custom-zoom]').forEach((opt) => opt.remove());
+      sel.value = value;
+      return;
+    }
+    let custom = sel.querySelector('option[data-custom-zoom]');
+    if (!custom) {
+      custom = document.createElement('option');
+      custom.dataset.customZoom = 'true';
+      sel.appendChild(custom);
+    }
+    custom.value = value;
+    custom.textContent = `${pct}%`;
+    sel.value = value;
+  }
+
+  function setZoomPercent(pct) {
+    const value = clamp(Math.round(Number(pct) || 100), View.MIN_ZOOM, View.MAX_ZOOM);
+    state.zoom = String(value);
+    ensureZoomOption(value);
+    applyZoom();
+  }
+
+  function zoomStep(direction) {
+    setZoomPercent(View.nextZoom(zoomPercent(), direction));
+  }
+
   function updateRulers() {
     const frame = $('canvas-frame');
     if (!frame) return;
@@ -863,7 +922,9 @@
 
   function updateResponsiveCopy() {
     const mobile = mobileLayout.matches;
-    $('palette-hint').textContent = mobile ? 'Tap an item to add it to the label.' : 'Drag onto the label or click to add.';
+    $('palette-hint').textContent = mobile
+      ? 'Tap an item, then tap label to place it. Image: tap label to pick a photo.'
+      : 'Drag onto the label or click to add.';
     $('inspector-empty-text').textContent = mobile
       ? 'Tap an element on the label to edit it, or add one from Add.'
       : 'Select an element to edit it, or drag something from the left.';
@@ -873,6 +934,31 @@
   }
 
   // ---- Element creation and editing ----------------------------------------
+
+  function updatePlaceHint() {
+    const hint = $('place-hint');
+    const text = $('place-hint-text');
+    if (!hint || !text) return;
+    if (!state.pendingPlaceType) {
+      hint.classList.add('hidden');
+      text.textContent = 'Tap the label to place';
+      return;
+    }
+    const labels = { text: 'text', rect: 'rectangle', ellipse: 'ellipse', line: 'line', image: 'image', qr: 'QR code' };
+    text.textContent = `Tap the label to place ${labels[state.pendingPlaceType] || state.pendingPlaceType}`;
+    hint.classList.remove('hidden');
+  }
+
+  function setPendingPlace(type) {
+    state.pendingPlaceType = type || null;
+    updatePlaceHint();
+  }
+
+  function clearPendingPlace() {
+    if (!state.pendingPlaceType) return;
+    state.pendingPlaceType = null;
+    updatePlaceHint();
+  }
 
   function addElement(type, cx, cy) {
     const d = state.design;
@@ -1334,7 +1420,8 @@
     const perCss = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
     const baseTol = (coarsePointer.matches ? 18 : 11) * perCss;
     const minDim = Math.min(Math.max(1, b.w), Math.max(1, b.h));
-    const tol = Math.min(baseTol, Math.max(8 * perCss, minDim * 0.22));
+    const maxTol = (coarsePointer.matches ? 18 : 11) * perCss;
+    const tol = Math.min(baseTol, maxTol, Math.max((coarsePointer.matches ? 11 : 9) * perCss, Math.min(minDim * 0.22, 16 * perCss)));
     let best = null;
     let bestDist = Infinity;
     for (const [name, hx, hy] of elementHandlePoints(sel)) {
@@ -1445,6 +1532,47 @@
   }
 
   function onPointerDown(ev) {
+    if (state.pendingPlaceType && ev.button === 0) {
+      if (state.pendingPlaceType === 'image') {
+        // File pickers on iOS require a click/touchend activation, handled by the canvas click listener.
+        return;
+      }
+      ev.preventDefault();
+      const p = eventPoint(ev);
+      const type = state.pendingPlaceType;
+      clearPendingPlace();
+      addElement(type, p.x, p.y);
+      return;
+    }
+    if (ev.pointerType === 'touch') {
+      activeTouchPoints.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+      try { canvas.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+      if (activeTouchPoints.size === 2) {
+        if (state.before) state.design = JSON.parse(state.before);
+        state.activeDrag = null;
+        state.before = null;
+        state.snapGuides = null;
+        state.marquee = null;
+        canvas.classList.remove('dragging');
+        drawEditor();
+        renderInspector();
+        renderLayers();
+        updateToolbar();
+        updateDirtyIndicator();
+        const pts = Array.from(activeTouchPoints.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        const rect = canvas.getBoundingClientRect();
+        const designPoint = {
+          x: (mid.x - rect.left) * canvas.width / Math.max(1, rect.width),
+          y: (mid.y - rect.top) * canvas.height / Math.max(1, rect.height),
+        };
+        pinchGesture = { startDist: Math.max(1, dist), startZoom: zoomPercent(), designPoint };
+        ev.preventDefault();
+        return;
+      }
+      if (pinchGesture) { ev.preventDefault(); return; }
+    }
     if (state.activeDrag || ev.button !== 0) return;
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     ev.preventDefault();
@@ -1592,6 +1720,25 @@
   }
 
   function onPointerMove(ev) {
+    if (ev.pointerType === 'touch' && activeTouchPoints.has(ev.pointerId)) {
+      activeTouchPoints.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    }
+    if (pinchGesture) {
+      if (activeTouchPoints.size >= 2) {
+        const pts = Array.from(activeTouchPoints.values()).slice(0, 2);
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+        setZoomPercent(View.pinchZoom(pinchGesture.startZoom, pinchGesture.startDist, dist));
+        const rect = canvas.getBoundingClientRect();
+        const clientX = rect.left + pinchGesture.designPoint.x * rect.width / canvas.width;
+        const clientY = rect.top + pinchGesture.designPoint.y * rect.height / canvas.height;
+        const scroll = $('canvas-scroll');
+        scroll.scrollLeft += clientX - mid.x;
+        scroll.scrollTop += clientY - mid.y;
+      }
+      ev.preventDefault();
+      return;
+    }
     const drag = state.activeDrag;
     if (!drag) {
       const p = eventPoint(ev);
@@ -1635,6 +1782,18 @@
   }
 
   function onPointerUp(ev) {
+    if (ev.pointerType === 'touch') {
+      activeTouchPoints.delete(ev.pointerId);
+      if (pinchGesture) {
+        if (activeTouchPoints.size < 2) {
+          pinchGesture = null;
+          canvas.classList.remove('dragging');
+          try { canvas.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
+          drawEditor();
+        }
+        return;
+      }
+    }
     const drag = state.activeDrag;
     if (!drag) return;
     if (drag.pointerId != null && ev.pointerId !== drag.pointerId) return;
@@ -2059,6 +2218,26 @@
     if (snap) { snap.classList.toggle('active', state.snapEnabled); snap.setAttribute('aria-pressed', String(state.snapEnabled)); }
     if (rulers) { rulers.classList.toggle('active', state.showRulers); rulers.setAttribute('aria-pressed', String(state.showRulers)); }
     if (margins) { margins.classList.toggle('active', state.showMargins); margins.setAttribute('aria-pressed', String(state.showMargins)); }
+    const pairs = [
+      ['m-btn-group', 'btn-group'], ['m-btn-ungroup', 'btn-ungroup'], ['m-btn-rotate', 'btn-rotate'],
+    ];
+    for (const [mobileId, desktopId] of pairs) {
+      const mobile = $(mobileId);
+      const desktop = $(desktopId);
+      if (mobile && desktop) mobile.disabled = desktop.disabled;
+    }
+    const mobileMulti = $('m-btn-select-multi');
+    if (mobileMulti) { mobileMulti.classList.toggle('active', state.multiSelect); mobileMulti.setAttribute('aria-pressed', String(state.multiSelect)); }
+    const toggles = [['m-btn-snap', state.snapEnabled], ['m-btn-rulers', state.showRulers], ['m-btn-margins', state.showMargins]];
+    for (const [id, on] of toggles) {
+      const btn = $(id);
+      if (btn) { btn.classList.toggle('active', on); btn.setAttribute('aria-pressed', String(on)); }
+    }
+    const nudge = $('mobile-nudge');
+    if (nudge) {
+      nudge.classList.toggle('hidden', unlocked.length === 0);
+      nudge.querySelectorAll('[data-nudge]').forEach((btn) => { btn.disabled = unlocked.length === 0; });
+    }
   }
 
   async function loadLabels() {
@@ -2141,7 +2320,19 @@
     if (state.dirty && !window.confirm('Discard unsaved changes and load this label?')) return false;
     try {
       const raw = await api('GET', `/api/labels/${id}`);
-      const design = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      let design = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (state.mediaLocked && state.printerMedia) {
+        const source = sanitizeDesign(design);
+        if (sizesCompatible(source, state.printerMedia)) {
+          design = fitDesignToSize(source, state.printerMedia.width_mm, state.printerMedia.length_mm);
+        } else {
+          const media = state.printerMedia;
+          const msg = `Loaded label is ${fmtNumber(source.length_mm)} × ${fmtNumber(source.width_mm)} mm, but printer media is ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm. Unlock label size and load it anyway?`;
+          if (!window.confirm(msg)) return false;
+          state.mediaLocked = false;
+          updateMediaLockUI();
+        }
+      }
       state.labelId = id;
       state.undo = [];
       state.redo = [];
@@ -2162,7 +2353,7 @@
     state.undo = [];
     state.redo = [];
     state.dirty = false;
-    applyDesignReplacement(blankDesign());
+    applyDesignReplacement(blankDesignForCurrentMedia());
     renderLabels();
     updateDirtyIndicator();
   }
@@ -2328,6 +2519,7 @@
       $('printer-pill-text').textContent = 'Server unreachable';
       return false;
     }
+    syncPrinterMedia();
     const sig = JSON.stringify({ ...state.printer, last_checked_ms: 0 });
     if (sig !== state.lastPrinterSignature) {
       state.lastPrinterSignature = sig;
@@ -2443,7 +2635,7 @@
     input.click();
   }
 
-  function loadImageFromFile(file, targetId, dropX, dropY) {
+  function loadImageFromFile(file, targetId, dropX, dropY, successToast) {
     if (!file || !file.type.startsWith('image/')) {
       toast('Please choose an image file', 'error');
       return;
@@ -2484,6 +2676,7 @@
             drawEditor();
             renderInspector();
             renderLayers();
+            if (successToast) toast(successToast);
           }
           return;
         }
@@ -2509,6 +2702,7 @@
         renderInspector();
         renderLayers();
         updateToolbar();
+        if (successToast) toast(successToast);
       };
       img.onerror = () => toast('Could not read that image', 'error');
       img.src = String(reader.result);
@@ -2518,6 +2712,128 @@
   }
 
   // ---- Sizes ----------------------------------------------------------------
+
+  function templateReferenceSize() {
+    if (state.mediaLocked && state.printerMedia) {
+      return { width_mm: state.printerMedia.width_mm, length_mm: state.printerMedia.length_mm };
+    }
+    return { width_mm: Number(state.design.width_mm), length_mm: Number(state.design.length_mm) };
+  }
+
+  function blankDesignForCurrentMedia(name = 'Untitled Label') {
+    const d = blankDesign();
+    d.name = name;
+    if (state.mediaLocked && state.printerMedia) {
+      d.width_mm = state.printerMedia.width_mm;
+      d.length_mm = state.printerMedia.length_mm;
+    }
+    return d;
+  }
+
+  function updateMediaLockUI() {
+    const row = $('size-lock-row');
+    const note = $('size-lock-note');
+    const btn = $('btn-toggle-size-lock');
+    if (!row || !note || !btn) return;
+    const media = state.printerMedia;
+    if (!media) {
+      row.hidden = true;
+      return;
+    }
+    row.hidden = false;
+    const locked = state.mediaLocked;
+    note.textContent = `${locked ? 'Locked to printer media' : 'Printer media'}: SKU ${media.sku} · ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm`;
+    btn.textContent = locked ? 'Unlock size' : 'Lock to printer';
+    btn.removeAttribute('aria-pressed');
+    for (const id of ['size-preset', 'label-width', 'label-length', 'btn-apply-size']) {
+      const el = $(id);
+      if (el) el.disabled = locked;
+    }
+  }
+
+  function syncPrinterMedia() {
+    const previous = state.printerMedia;
+    const sku = state.printer && state.printer.sku ? String(state.printer.sku).trim() : '';
+    const detected = mediaForSku(sku);
+    const media = detected || (sku ? null : previous);
+    const changed = !previous && !!media || (previous && media && (previous.sku !== media.sku || Number(previous.width_mm) !== Number(media.width_mm) || Number(previous.length_mm) !== Number(media.length_mm)));
+    state.printerMedia = media;
+    if (!media) {
+      updateMediaLockUI();
+      populateTemplates();
+      return;
+    }
+    if (!changed) {
+      updateMediaLockUI();
+      return;
+    }
+    if (state.mediaLocked) {
+      const blankCurrent = state.design.elements.length === 0 && state.labelId == null;
+      if (blankCurrent) {
+        const name = state.design.name || 'Untitled Label';
+        const next = blankDesignForCurrentMedia(name);
+        state.design = next;
+        state.savedSnapshot = snapshotDesign();
+        state.undo = [];
+        state.redo = [];
+        state.selectedIds = [];
+        labelNameInput.value = name;
+        syncSizeControls();
+        resizeCanvas();
+        renderInspector();
+        renderLayers();
+        updateToolbar();
+        updateDirtyIndicator();
+      } else if (sizesCompatible(state.design, media)) {
+        const wasDirty = state.dirty;
+        const before = snapshotDesign();
+        state.design = fitDesignToSize(state.design, media.width_mm, media.length_mm);
+        if (!wasDirty) state.savedSnapshot = snapshotDesign();
+        pushUndo(before);
+        resizeCanvas();
+        syncSizeControls();
+        renderInspector();
+        renderLayers();
+        updateToolbar();
+        updateDirtyIndicator();
+        toast(`Fitted label to printer media ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm`);
+      } else {
+        state.mediaLocked = false;
+        toast(`Printer media is ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm; current label is ${fmtNumber(state.design.length_mm)} × ${fmtNumber(state.design.width_mm)} mm — label size unlocked`, 'error');
+      }
+    }
+    updateMediaLockUI();
+    populateTemplates();
+  }
+
+  function toggleMediaSizeLock() {
+    if (!state.printerMedia) return;
+    const media = state.printerMedia;
+    if (state.mediaLocked) {
+      state.mediaLocked = false;
+      updateMediaLockUI();
+      populateTemplates();
+      toast('Label size unlocked');
+      return;
+    }
+    const changesSize = Math.abs(Number(state.design.width_mm) - Number(media.width_mm)) > 0.01 || Math.abs(Number(state.design.length_mm) - Number(media.length_mm)) > 0.01;
+    if (changesSize && !window.confirm(`Lock label size to printer media ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm and fit the current design?`)) return;
+    state.mediaLocked = true;
+    if (changesSize) {
+      const before = snapshotDesign();
+      state.design = fitDesignToSize(state.design, media.width_mm, media.length_mm);
+      pushUndo(before);
+      resizeCanvas();
+      syncSizeControls();
+      renderInspector();
+      renderLayers();
+      updateToolbar();
+      updateDirtyIndicator();
+    }
+    updateMediaLockUI();
+    populateTemplates();
+    toast(`Label size locked to printer media (${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm)`);
+  }
 
   function syncSizeControls() {
     updateSizeInputs();
@@ -2555,11 +2871,16 @@
   }
 
   function setSize(width, length, silent) {
+    if (state.mediaLocked && state.printerMedia) {
+      toast(`Label size is locked to printer media (${fmtNumber(state.printerMedia.length_mm)} × ${fmtNumber(state.printerMedia.width_mm)} mm); unlock size to change it`);
+      updateSizeInputs();
+      return false;
+    }
     const cfg = state.config;
     const w = Number(width);
     const l = Number(length);
-    if (!Number.isFinite(w) || !Number.isFinite(l) || w < (cfg.min_width_mm || 5) || w > (cfg.max_width_mm || 56) || l < (cfg.min_length_mm || 10) || l > (cfg.max_length_mm || 200)) {
-      toast(`Size must be ${cfg.min_width_mm || 5}–${cfg.max_width_mm || 56} mm wide and ${cfg.min_length_mm || 10}–${cfg.max_length_mm || 200} mm long`, 'error');
+    if (!Number.isFinite(w) || !Number.isFinite(l) || w < (cfg.min_width_mm || 5) || w > (cfg.max_width_mm || 105) || l < (cfg.min_length_mm || 10) || l > (cfg.max_length_mm || 200)) {
+      toast(`Size must be ${cfg.min_width_mm || 5}–${cfg.max_width_mm || 105} mm wide and ${cfg.min_length_mm || 10}–${cfg.max_length_mm || 200} mm long`, 'error');
       updateSizeInputs();
       return false;
     }
@@ -2579,6 +2900,8 @@
       if (b.x < -0.5 || b.y < -0.5 || b.x + b.w > dims.w + 0.5 || b.y + b.h > dims.h + 0.5) outside += 1;
     }
     if (!silent) toast(`Label size set to ${fmtNumber(l)} × ${fmtNumber(w)} mm${outside ? ` · ${outside} element(s) extend outside the label` : ''}`);
+    updateMediaLockUI();
+    populateTemplates();
     return true;
   }
 
@@ -2589,8 +2912,25 @@
   function populateTemplates() {
     const sel = $('template-select');
     if (!sel) return;
-    const options = Templates.list().map((tpl) => h('option', { value: tpl.id }, tpl.name));
+    const current = sel.value;
+    const ref = templateReferenceSize();
+    const all = Templates.list();
+    const compatible = [];
+    const incompatible = [];
+    for (const tpl of all) {
+      if (Templates.isCompatible(tpl.id, ref)) compatible.push(tpl);
+      else incompatible.push(tpl);
+    }
+    const options = [];
+    for (const tpl of compatible) options.push(h('option', { value: tpl.id, 'data-compatible': 'true' }, tpl.name));
+    if (compatible.length && incompatible.length) {
+      options.push(h('option', { value: '__separator', disabled: true, 'data-separator': 'true' }, '---'));
+    }
+    for (const tpl of incompatible) options.push(h('option', { value: tpl.id, 'data-compatible': 'false' }, tpl.name));
     sel.replaceChildren(...options);
+    if (all.some((tpl) => tpl.id === current) && current !== '__separator') sel.value = current;
+    else if (compatible.length) sel.value = compatible[0].id;
+    else if (all.length) sel.value = all[0].id;
   }
 
   function applyDesignAsUnsaved(design) {
@@ -2603,16 +2943,29 @@
   }
 
   function applyTemplate(id) {
-    const tpl = Templates.build(id, { width_mm: state.design.width_mm, length_mm: state.design.length_mm });
-    if (!tpl) return;
-    const sizeChanged = Number(tpl.width_mm) !== Number(state.design.width_mm) || Number(tpl.length_mm) !== Number(state.design.length_mm);
-    if (state.dirty && !window.confirm('Discard unsaved changes and apply this template?')) return;
-    if (!state.dirty && (state.labelId != null || sizeChanged)) {
-      const msg = `Apply template "${tpl.name}" (${fmtNumber(tpl.length_mm)} × ${fmtNumber(tpl.width_mm)} mm)? It will be a new unsaved label.`;
-      if (!window.confirm(msg)) return;
+    const reference = templateReferenceSize();
+    const compatible = Templates.isCompatible(id, reference);
+    const natural = Templates.build(id);
+    if (!natural) return false;
+    if (state.dirty && !window.confirm('Discard unsaved changes and apply this template?')) return false;
+    const naturalSizeChanged = Number(natural.width_mm) !== Number(state.design.width_mm) || Number(natural.length_mm) !== Number(state.design.length_mm);
+    if (!state.dirty && (state.labelId != null || (!compatible && naturalSizeChanged))) {
+      const msg = `Apply template "${natural.name}" (${fmtNumber(natural.length_mm)} × ${fmtNumber(natural.width_mm)} mm)? It will be a new unsaved label.`;
+      if (!window.confirm(msg)) return false;
     }
+    if (!compatible && state.mediaLocked && state.printerMedia) {
+      const media = state.printerMedia;
+      const msg = `Template "${natural.name}" needs ${fmtNumber(natural.length_mm)} × ${fmtNumber(natural.width_mm)} mm, but printer media is ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm. Unlock label size and apply it anyway?`;
+      if (!window.confirm(msg)) return false;
+      state.mediaLocked = false;
+      updateMediaLockUI();
+    }
+    const tpl = compatible ? Templates.buildForSize(id, reference) : natural;
     applyDesignAsUnsaved(tpl);
     toast(`Applied template: ${tpl.name} · ${fmtNumber(tpl.length_mm)} × ${fmtNumber(tpl.width_mm)} mm`);
+    updateMediaLockUI();
+    populateTemplates();
+    return true;
   }
 
   function scheduleAutosave() {
@@ -2703,9 +3056,22 @@
         throw new Error('file is not a DYMO Studio label design');
       }
       if (state.dirty && !window.confirm('Discard unsaved changes and import this label?')) return;
-      const design = sanitizeDesign(raw);
+      let design = sanitizeDesign(raw);
+      if (state.mediaLocked && state.printerMedia) {
+        if (sizesCompatible(design, state.printerMedia)) {
+          design = fitDesignToSize(design, state.printerMedia.width_mm, state.printerMedia.length_mm);
+        } else {
+          const media = state.printerMedia;
+          const msg = `Imported label is ${fmtNumber(design.length_mm)} × ${fmtNumber(design.width_mm)} mm, but printer media is ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm. Unlock label size and import it anyway?`;
+          if (!window.confirm(msg)) return;
+          state.mediaLocked = false;
+          updateMediaLockUI();
+        }
+      }
       applyDesignAsUnsaved(design);
       toast(`Imported ${design.name}`);
+      updateMediaLockUI();
+      populateTemplates();
     } catch (err) {
       toast('Import failed: ' + err.message, 'error');
     }
@@ -2767,11 +3133,23 @@
       });
     }
 
+    function resetPanelCollapse(panel) {
+      panel.classList.remove('peek');
+      const btn = panel.querySelector('[data-mobile-collapse]');
+      if (btn) {
+        btn.textContent = '⌄';
+        btn.setAttribute('aria-expanded', 'true');
+        btn.setAttribute('aria-label', 'Collapse panel');
+        btn.title = 'Collapse panel';
+      }
+    }
+
     function clearMobilePanel(panel) {
       panel.classList.remove('open');
       panel.removeAttribute('role');
       panel.removeAttribute('aria-modal');
       panel.removeAttribute('aria-labelledby');
+      resetPanelCollapse(panel);
     }
 
     function closeMobilePanels(restoreFocus = true) {
@@ -2876,9 +3254,6 @@
       if (mod && ev.key.toLowerCase() === 'x') {
         ev.preventDefault(); cutSelected(); return;
       }
-      if (mod && ev.key.toLowerCase() === 'v') {
-        ev.preventDefault(); pasteClipboard(); return;
-      }
       if (mod && ev.key.toLowerCase() === 'g') {
         ev.preventDefault();
         if (ev.shiftKey) ungroupSelected(); else groupSelected();
@@ -2892,6 +3267,7 @@
         return;
       }
       if (ev.key === 'Escape') {
+        if (state.pendingPlaceType) { clearPendingPlace(); return; }
         clearSelection();
         return;
       }
@@ -2905,6 +3281,22 @@
       }
     });
 
+    canvas.addEventListener('click', (ev) => {
+      if (!state.pendingPlaceType) return;
+      const p = eventPoint(ev);
+      const type = state.pendingPlaceType;
+      clearPendingPlace();
+      addElement(type, p.x, p.y);
+    });
+    canvas.addEventListener('keydown', (ev) => {
+      if (!state.pendingPlaceType) return;
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      const dims = designDims(state.design);
+      const type = state.pendingPlaceType;
+      clearPendingPlace();
+      addElement(type, dims.w / 2, dims.h / 2);
+    });
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
@@ -2993,7 +3385,11 @@
     document.addEventListener('pointerdown', (ev) => {
       if (!contextMenu.hidden && !contextMenu.contains(ev.target)) closeContextMenu();
     });
-    window.addEventListener('blur', closeContextMenu);
+    window.addEventListener('blur', () => {
+      closeContextMenu();
+      activeTouchPoints.clear();
+      pinchGesture = null;
+    });
     window.addEventListener('resize', closeContextMenu);
 
     canvas.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; });
@@ -3014,8 +3410,14 @@
     $('palette').addEventListener('click', (ev) => {
       const btn = ev.target.closest('[data-add]');
       if (!btn) return;
-      addElement(btn.dataset.add);
-      if (mobileLayout.matches) closeMobilePanels();
+      const type = btn.dataset.add;
+      if (mobileLayout.matches) {
+        setPendingPlace(type);
+        closeMobilePanels();
+        if (ev.detail === 0) canvas.focus({ preventScroll: true });
+        return;
+      }
+      addElement(type);
     });
     $('palette').addEventListener('dragstart', (ev) => {
       const btn = ev.target.closest('[data-add]');
@@ -3035,10 +3437,28 @@
     $('btn-toggle-snap').addEventListener('click', toggleSnap);
     $('btn-toggle-rulers').addEventListener('click', toggleRulers);
     $('btn-toggle-margins').addEventListener('click', toggleMargins);
-    $('btn-apply-template').addEventListener('click', () => {
-      applyTemplate($('template-select').value);
-      if (mobileLayout.matches) closeMobilePanels();
+    $('m-btn-group').addEventListener('click', groupSelected);
+    $('m-btn-ungroup').addEventListener('click', ungroupSelected);
+    $('m-btn-rotate').addEventListener('click', () => rotateSelected(90));
+    $('m-btn-select-multi').addEventListener('click', toggleMultiSelect);
+    $('m-btn-snap').addEventListener('click', toggleSnap);
+    $('m-btn-rulers').addEventListener('click', toggleRulers);
+    $('m-btn-margins').addEventListener('click', toggleMargins);
+    $('btn-cancel-place').addEventListener('click', clearPendingPlace);
+    $('mobile-nudge').addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-nudge]');
+      if (!btn) return;
+      const step = Number($('nudge-step').value) || 1;
+      if (btn.dataset.nudge === 'up') nudgeSelected(0, -step);
+      else if (btn.dataset.nudge === 'down') nudgeSelected(0, step);
+      else if (btn.dataset.nudge === 'left') nudgeSelected(-step, 0);
+      else if (btn.dataset.nudge === 'right') nudgeSelected(step, 0);
     });
+    $('btn-apply-template').addEventListener('click', () => {
+      const applied = applyTemplate($('template-select').value);
+      if (applied && mobileLayout.matches) closeMobilePanels();
+    });
+    $('btn-toggle-size-lock').addEventListener('click', toggleMediaSizeLock);
     $('btn-export-json').addEventListener('click', exportDesignJson);
     $('btn-export-png').addEventListener('click', exportDesignPng);
     $('btn-import-json').addEventListener('click', () => {
@@ -3131,6 +3551,8 @@
       state.zoom = ev.target.value;
       applyZoom();
     });
+    $('btn-zoom-out').addEventListener('click', () => zoomStep(-1));
+    $('btn-zoom-in').addEventListener('click', () => zoomStep(1));
     $('image-input').addEventListener('change', (ev) => {
       const file = ev.target.files && ev.target.files[0];
       const target = state.imageTarget || { id: null, x: null, y: null };
@@ -3138,6 +3560,28 @@
       if (file) loadImageFromFile(file, target.id, target.x, target.y);
     });
     $('image-input').addEventListener('cancel', () => { state.imageTarget = null; });
+    document.addEventListener('paste', (ev) => {
+      const t = ev.target;
+      const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+      if (typing) return;
+      const items = ev.clipboardData && ev.clipboardData.items;
+      if (items) {
+        for (const item of items) {
+          if (item.type && item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) {
+              ev.preventDefault();
+              loadImageFromFile(file, null, null, null, 'Pasted image centered on label');
+              return;
+            }
+          }
+        }
+      }
+      if (state.clipboard && state.clipboard.length) {
+        ev.preventDefault();
+        pasteClipboard();
+      }
+    });
     window.addEventListener('pagehide', flushAutosave);
     window.addEventListener('beforeunload', (ev) => {
       flushAutosave();
@@ -3189,11 +3633,22 @@
     });
     mobileBackdrop.addEventListener('click', () => closeMobilePanels());
     document.querySelectorAll('[data-mobile-close]').forEach((btn) => btn.addEventListener('click', () => closeMobilePanels()));
+    document.querySelectorAll('[data-mobile-collapse]').forEach((btn) => btn.addEventListener('click', () => {
+      const panel = btn.closest('.panel');
+      if (!panel) return;
+      const collapsed = !panel.classList.contains('peek');
+      panel.classList.toggle('peek', collapsed);
+      btn.textContent = collapsed ? '⌃' : '⌄';
+      btn.setAttribute('aria-expanded', String(!collapsed));
+      btn.setAttribute('aria-label', collapsed ? 'Expand panel' : 'Collapse panel');
+      btn.title = collapsed ? 'Expand panel' : 'Collapse panel';
+    }));
     if (mobileLayout.addEventListener) {
       mobileLayout.addEventListener('change', (ev) => {
-        if (!ev.matches) closeMobilePanels(false);
+        if (!ev.matches) { closeMobilePanels(false); clearPendingPlace(); }
         updateResponsiveCopy();
         applyZoom();
+        drawEditor();
       });
     }
     window.addEventListener('resize', () => {
@@ -3258,7 +3713,7 @@
   async function poll() {
     if (document.hidden) return;
     await refreshJobs();
-    if (state.tab === 'printer' || state.tab === 'queue') await refreshStatus();
+    if (state.tab === 'printer' || state.tab === 'queue' || !state.printerMedia) await refreshStatus();
   }
 
   async function init() {
@@ -3276,6 +3731,10 @@
     if (!restoredDraft) applyDesignReplacement(blankDesign());
     updateRulers();
     await Promise.allSettled([loadLabels(), refreshStatus(), refreshJobs()]);
+    for (let attempt = 0; attempt < 3 && !state.printerMedia; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await refreshStatus();
+    }
     poll();
     setInterval(poll, 5000);
     setInterval(() => {
