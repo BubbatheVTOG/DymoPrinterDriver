@@ -21,6 +21,8 @@
 
 - **One small stack** — Blood driver, HTTP server, SQLite queue and static browser app. The device needs no Node toolchain.
 - **Design labels in the browser** — 300 DPI canvas, text, shapes, lines, images, offline QR codes, layers, inspector, saved labels, print queue and printer dashboard.
+- **Powerful editing tools** — multi-select and grouping, rotation, snapping with guides, millimeter rulers, safe-area overlay, layer hide/lock, context menu, clipboard copy/paste, autosave and JSON/PNG export/import.
+- **22 starter templates** — address, shipping, Wi-Fi, inventory, pantry, inspection, visitor, moving, warning and more, plus a generated calibration test label.
 - **Works on phones and tablets** — responsive touch layout with bottom navigation and slide-up panels, while desktop keeps the three-column workspace.
 - **Runs on a Raspberry Pi Zero 2 W** — cross-compiles from x86_64 (or newer arm64) to Linux arm64 with `BLOOD_CPU=generic`; see [Raspberry Pi Zero 2 W](#raspberry-pi-zero-2-w-and-other-targets).
 - **Reliable printing** — jobs are persisted, resumed after restart, and retried automatically when the printer comes back; the queue prints at most one copy per 200 ms tick.
@@ -31,7 +33,7 @@
 <p align="center">
   <img src="docs/images/ui-desktop.png" alt="DYMO Studio desktop label designer with canvas, inspector, layers, saved labels and print queue" width="100%">
 </p>
-<p align="center"><sub>Desktop workspace: label canvas, element palette, saved labels, inspector, layers and printer status.</sub></p>
+<p align="center"><sub>Desktop workspace: label canvas with rulers and safe margins, templates, palette, saved labels, inspector, layers and printer status.</sub></p>
 
 The same app switches to a touch layout at or below 1024 px:
 
@@ -41,6 +43,13 @@ The same app switches to a touch layout at or below 1024 px:
   <img src="docs/images/ui-mobile-printer.png" alt="DYMO Studio mobile printer status sheet" width="220">
 </p>
 <p align="center"><sub>Phone/tablet layout: editor, slide-up inspector and printer dashboard.</sub></p>
+
+## Template gallery
+
+<p align="center">
+  <img src="docs/images/template-gallery.png" alt="Gallery of built-in DYMO Studio label templates including address, shipping, Wi-Fi, inventory, inspection, moving and warning labels" width="100%">
+</p>
+<p align="center"><sub>A sample of the built-in templates, rendered from the app's actual 300 DPI PNG exports.</sub></p>
 
 ## Hardware
 
@@ -91,11 +100,13 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 │   ├── index.html, style.css, app.js
 │   ├── model.js           # pure design model + element normalization
 │   ├── geometry.js        # rotation, bounds, snapping, alignment helpers
-│   ├── templates.js       # starter label templates + calibration pattern
+│   ├── templates.js       # 22 starter templates + calibration pattern
 │   ├── io.js              # JSON/PNG export and file import helpers
 │   ├── rulers.js          # millimeter ruler canvas renderers
-│   └── qr.js              # offline QR encoder (byte mode, v1-10, ECC L/M/Q/H)
-├── docs/images/           # README screenshots and graphics
+│   ├── qr.js              # offline QR encoder (byte mode, v1-10, ECC L/M/Q/H)
+│   └── *.test.mjs         # QR, model, geometry, template and IO tests
+├── docs/images/           # README screenshots, gallery and graphics
+├── .agents/skills/        # project workflow skills for maintainers/agents
 ├── demo/                  # small hardware demo CLI (dymo.main)
 └── package.lock
 ```
@@ -177,11 +188,11 @@ blood run dymo.main -- print "HELLO"
   with visible guides; millimeter rulers; safe-area margin overlay; layer
   hide/lock controls; right-click/touch context menu; clipboard copy/cut/paste
   (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`); select all (`Ctrl+A`).
-- **Starter templates** — 22 layouts plus the calibration pattern: address,
-  return address, 5XL shipping, guest Wi-Fi, asset/bin/shelf labels, mailing,
-  pantry, use-by, charger, visitor badge, inspection, moving box, garden tag,
-  binder spine, price/gift/library/warning labels, and more, each using matching
-  label dimensions.
+- **Starter templates** — 22 layouts plus the calibration pattern, covering
+  mailing (address, return address, mailing, 5XL shipping), home (pantry, use-by,
+  garden, gift, moving), office (asset, bin, shelf, binder, inspection, library),
+  events (Wi-Fi, visitor, name badge), retail (price), and safety/warning use
+  cases. See the [template gallery](#template-gallery).
 - **Design files and drafts** — export/import label JSON, export a 300 DPI PNG,
   and autosave unsaved work to browser storage with recovery after reload.
 - **Print calibration** — the Printer tab can queue a generated calibration
@@ -219,7 +230,7 @@ level is `info`; `DYMO_LOG_LEVEL=debug` adds USB transfer and printer probe even
 
 | Target | Events / fields |
 |---|---|
-| `dymo.server` | `server_started`: port, data_dir, web_dir |
+| `dymo.server` | `server_started`: port, data_dir, web_dir; `lan_without_auth` warning when LAN binding has no token |
 | `dymo.http` | `http_request`: method, path, status, duration_ms |
 | `dymo.queue` | `job_queued`, `job_finished`, `job_canceled`, `job_requeued`, `job_reprinted`: job_id, status, copies, width_px, length_px, duration_ms, error |
 | `dymo.printer` | `printer_status`: connected, responsive, print_status, duration_ms, error; `print_started`/`print_finished`/`print_failed`: copies, width_px, length_px, duration_ms, error |
@@ -228,8 +239,11 @@ level is `info`; `DYMO_LOG_LEVEL=debug` adds USB transfer and printer probe even
 
 Errors are typed and carry context (operation, actual vs expected): driver
 `Error.message`, `BackendError` HTTP mapping, geometry/PNG validation messages,
-and JSON/base64 parse errors with byte offset. The repo includes a project skill at
-`.agents/skills/dymo-labelwriter/SKILL.md` and root `AGENTS.md` for maintainers.
+and JSON/base64 parse errors with byte offset. Maintainer workflows live in
+`.agents/skills/`: `dymo-labelwriter` (architecture and debugging),
+`dymo-ui-qa` (headless Chromium/CDP checks), `dymo-label-design` (template
+geometry and QR rules), and `dymo-pi-deploy` (Raspberry Pi Zero 2 W cross-build
+and deployment), alongside root `AGENTS.md`.
 
 ## Persistence
 
