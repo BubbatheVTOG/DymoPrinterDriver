@@ -80,6 +80,15 @@
           <p class="hint" id="palette-hint">Drag onto the label or click to add.</p>
         </section>
 
+        <section class="panel-section" id="section-templates">
+          <div class="section-head"><h2>Templates</h2></div>
+          <label class="field">
+            <span>Starter layout</span>
+            <select id="template-select"></select>
+          </label>
+          <button id="btn-apply-template" class="btn btn-subtle full-width" type="button">Use template</button>
+        </section>
+
         <section class="panel-section grow" id="section-saved">
           <div class="section-head">
             <h2>Saved labels</h2>
@@ -95,16 +104,26 @@
             <select id="size-preset"></select>
           </label>
           <div class="field-grid two">
-            <label class="field"><span>Width mm (across head)</span><input id="label-width" type="number" step="0.1" min="5" max="56"></label>
+            <label class="field"><span>Width mm (across head)</span><input id="label-width" type="number" step="0.1" min="5" max="105"></label>
             <label class="field"><span>Length mm</span><input id="label-length" type="number" step="0.1" min="10" max="200"></label>
           </div>
           <button id="btn-apply-size" class="btn btn-subtle full-width" type="button">Apply size</button>
           <p class="hint" id="size-px-hint"></p>
         </section>
+
+        <section class="panel-section" id="section-file">
+          <div class="section-head"><h2>Design file</h2></div>
+          <div class="field-grid one">
+            <button id="btn-export-json" class="btn btn-quiet" type="button">Export JSON</button>
+            <button id="btn-export-png" class="btn btn-quiet" type="button">Export PNG</button>
+            <button id="btn-import-json" class="btn btn-quiet" type="button">Import JSON</button>
+          </div>
+          <p class="hint">Import accepts label JSON saved from this app. Hidden layers are preserved but not printed.</p>
+        </section>
       </aside>
 
       <section class="workspace">
-        <div class="toolbar">
+        <div class="toolbar" role="toolbar" aria-label="Editing tools">
           <div class="toolbar-group">
             <button id="btn-undo" class="tool-btn" type="button" title="Undo (Ctrl+Z)">Undo</button>
             <button id="btn-redo" class="tool-btn" type="button" title="Redo (Ctrl+Shift+Z)">Redo</button>
@@ -114,13 +133,31 @@
             <button id="btn-duplicate" class="tool-btn" type="button" title="Duplicate (Ctrl+D)">Duplicate</button>
             <button id="btn-delete" class="tool-btn danger" type="button" title="Delete (Del)">Delete</button>
           </div>
+          <div class="toolbar-divider"></div>
+          <div class="toolbar-group">
+            <button id="btn-group" class="tool-btn" type="button" title="Group selection (Ctrl+G)">Group</button>
+            <button id="btn-ungroup" class="tool-btn" type="button" title="Ungroup selection (Ctrl+Shift+G)">Ungroup</button>
+            <button id="btn-rotate" class="tool-btn" type="button" title="Rotate selection 90°">Rotate 90°</button>
+            <button id="btn-select-multi" class="tool-btn toggle" type="button" aria-pressed="false" title="Tap elements to add/remove from selection">Multi</button>
+          </div>
+          <div class="toolbar-divider"></div>
+          <div class="toolbar-group">
+            <button id="btn-toggle-snap" class="tool-btn toggle active" type="button" aria-pressed="true" title="Snap to guides">Snap</button>
+            <button id="btn-toggle-rulers" class="tool-btn toggle active" type="button" aria-pressed="true" title="Show rulers">Rulers</button>
+            <button id="btn-toggle-margins" class="tool-btn toggle active" type="button" aria-pressed="true" title="Show safe margins">Safe area</button>
+          </div>
           <div class="toolbar-spacer"></div>
           <label class="zoom-field"><span>Zoom</span><select id="zoom-select"><option value="fit">Fit</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option></select></label>
           <div class="label-chip" id="canvas-dims">87 × 27 mm · 1027 × 318 px</div>
         </div>
         <div class="canvas-scroll" id="canvas-scroll">
           <div class="canvas-stage" id="canvas-stage">
-            <canvas id="editor-canvas" width="1027" height="318" tabindex="0" aria-label="Label design canvas" aria-describedby="canvas-caption"></canvas>
+            <div class="canvas-frame" id="canvas-frame">
+              <div class="ruler-corner" aria-hidden="true"></div>
+              <canvas class="ruler ruler-h" id="ruler-h" aria-hidden="true"></canvas>
+              <canvas class="ruler ruler-v" id="ruler-v" aria-hidden="true"></canvas>
+              <canvas id="editor-canvas" width="1027" height="318" tabindex="0" aria-label="Label design canvas" aria-describedby="canvas-caption"></canvas>
+            </div>
             <div class="canvas-caption" id="canvas-caption">300 DPI print preview · drag elements to move · corner handles to resize</div>
           </div>
         </div>
@@ -161,7 +198,10 @@
           <div class="tab-pane" id="tab-printer" role="tabpanel" aria-labelledby="tab-btn-printer">
             <div class="section-head">
               <h2>Printer status</h2>
-              <button id="btn-refresh-printer" class="icon-btn" type="button" title="Refresh printer status" aria-label="Refresh printer status">↻</button>
+              <span class="head-actions">
+                <button id="btn-print-test" class="btn btn-subtle btn-small" type="button" title="Queue a calibration test label">Print test</button>
+                <button id="btn-refresh-printer" class="icon-btn" type="button" title="Refresh printer status" aria-label="Refresh printer status">↻</button>
+              </span>
             </div>
             <div id="printer-detail" class="printer-detail"></div>
           </div>
@@ -192,10 +232,17 @@
       </button>
     </nav>
     <div id="mobile-backdrop" class="mobile-backdrop"></div>
+    <div id="context-menu" class="context-menu" role="menu" aria-label="Element actions" hidden></div>
     <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
     <input type="file" id="image-input" accept="image/*" hidden>
+    <input type="file" id="import-input" accept=".json,application/json" hidden>
   </div>
   <script src="/qr.js"></script>
+  <script src="/model.js"></script>
+  <script src="/geometry.js"></script>
+  <script src="/templates.js"></script>
+  <script src="/io.js"></script>
+  <script src="/rulers.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -33,7 +33,7 @@ blood build -o dymo-server
 blood run dymo.web.main
 DYMO_LOG_LEVEL=debug blood run dymo.web.main   # USB/printer debug events
 blood run dymo.main -- status
-node --check web/app.js && node --check web/qr.js
+for f in web/*.js; do node --check "$f" || exit 1; done
 ```
 
 Env: `DYMO_PORT=8080`, `DYMO_DATA_DIR=data`, `DYMO_WEB_DIR=web`. Tests use `TempDir` and `sql.sqlite.Open`/`Memory`; never rely on the live `data/` directory.
@@ -45,7 +45,7 @@ Env: `DYMO_PORT=8080`, `DYMO_DATA_DIR=data`, `DYMO_WEB_DIR=web`. Tests use `Temp
 - **Design JSON:** `{ version, name, width_mm, length_mm, elements }`. Elements: `text`, `rect`, `ellipse`, `line`, `image` (data URL), `qr` (`qrType` text/wifi/contact/email + fields/data + ecl). Server stores raw JSON as TEXT but extracts `name`, `width_mm`, `length_mm` for metadata. Old designs lack dimensions → default 27×87.
 - **SQLite:** `data/dymo.db` tables `settings`, `labels`, `jobs`, `printer_state`. `labels` holds raw design TEXT; `jobs` holds PNG BLOB; `printer_state` is the last-known snapshot shown as cached when offline. Legacy JSON files (`labels.json`/`labels/*.json`, `jobs.json`/`jobs/*.png`) import once when `settings.legacy_json_imported` is absent. Schema changes must preserve existing rows and add a migration test.
 - **Concurrency/queue:** one tick per 200 ms prints at most one copy synchronously; finished job history is pruned to the newest 200 terminal rows and `DELETE /api/jobs` clears finished history; exactly one printer handle at a time. Queue statuses: `queued`, `printing`, `printed`, `failed`, `canceled`; `copies_done` records durable per-copy progress. Offline `NoDevice`/`OpenFailed` keeps the job pending and retries; startup resets stale `printing` rows to `queued`; retry resumes remaining copies. Submit validates copies 1–50 and PNG geometry; cancel only queued; retry only failed/canceled; reprint copies PNG to a new queued job with `copies_done = 0`.
-- **Exposure/auth:** default bind is loopback (`127.0.0.1`). `DYMO_BIND=any` requires `DYMO_API_TOKEN`; all `/api/*` calls require `Authorization: Bearer <token>`, mutating calls reject mismatched `Origin`, and API responses set `Cache-Control: no-store`. Never log the token. The browser prompts once and stores it in `localStorage`.
+- **Exposure/auth:** default bind is loopback (`127.0.0.1`). `DYMO_BIND=any` exposes the LAN without requiring a token; when `DYMO_API_TOKEN` is set, all `/api/*` calls require `Authorization: Bearer <token>`. Mutating calls reject mismatched `Origin`, and API responses set `Cache-Control: no-store`. Never log the token. The browser prompts once and stores an optional token in `localStorage`.
 - **Errors:** use typed errors with actionable messages: operation + actual vs expected (see `dymo.Error.message`, `BackendError`, `geometry_px`, `validate_label_png`). HTTP maps NotFound→404, BadRequest→422, Io→500; invalid JSON/base64/PNG gets 422 with reason. Never swallow a failure without a log or explicit fallback; migration failures log Warn and continue.
 - **Logging:** structured via `std.Log` + `log.Stderr` (JSON lines, UTC RFC3339, fixed fields). Targets/fields: `dymo.server` (server_started: port/data_dir/web_dir), `dymo.http` (http_request: method/path/status/duration_ms), `dymo.queue` (job_queued/job_finished/...: job_id/status/copies/width_px/length_px/duration_ms/error), `dymo.printer` (printer_status, print_started/finished/failed), `dymo.usb` (usb_io: op/outcome/bytes/timeout_ms/duration_ms/error), `dymo.db` (database_error: op/error; legacy imports). Log once where failure is handled; never log bodies, secrets, or large payloads.
 
@@ -54,9 +54,9 @@ Env: `DYMO_PORT=8080`, `DYMO_DATA_DIR=data`, `DYMO_WEB_DIR=web`. Tests use `Temp
 - **Add/change LW5 opcode:** update `driver/protocol.blood` constant/encoder + `driver/protocol_tests.blood` byte assertions; add driver op + mock wire test in `driver/driver_tests.blood`; ensure `Error.message` names malformed/timeout cases.
 - **Add API endpoint:** add helper + route ID in `server/web.blood` (update `method_name` only for HTTP methods), service op + SQLite layer in `server/backend.blood`, model with `@derive(std.Json)`; add loopback test in `server/web_tests.blood` using `Printer.Mock` + temp SQLite. Update README API table.
 - **Add label element type:** extend JS `normalizeElement`, `drawElement`, `renderInspector`, `elementBounds`/hit/resize, layer label, and print export; no `innerHTML` — use `h()`/`fieldComponent()`/`button()`/`grid()` reusable DOM builders. Server treats JSON opaquely; if geometry/validation changes, update server + tests.
-- **Add label preset/size:** update `MediaConfig` in `server/web.blood` and frontend default config fallback; ensure width ≤ 56mm and `mmToPx` matches; test server rejection on out-of-range sizes.
+- **Add label preset/size:** update `MediaConfig` in `server/web.blood` and frontend default config fallback; respect `max_width_mm`/`max_length_mm` (105 mm for 5XL media) and `mmToPx` parity; test server rejection on out-of-range sizes.
 - **Add schema column/table:** add `CREATE TABLE IF NOT EXISTS`/compatible ALTER path in `init_schema`, persist/read in `Backend.Live`, add legacy/import test, and update `README.md` persistence section.
-- **UI test commands:** `node --check web/app.js web/qr.js` and `node --test web/qr.test.mjs` (QR matrix reference vectors); headless Chromium/CDP for interaction checks.
+- **UI test commands:** `for f in web/*.js; do node --check "$f" || exit 1; done` and `node --test web/*.test.mjs` (QR matrix reference vectors plus model/geometry/template/IO tests); headless Chromium/CDP for interaction checks.
 - **Add log event:** use `server/observe.blood` helpers with fixed target/fields; keep `log_usb_event` in `driver/observe.blood`; document new target/fields here and in README. Use `std.Log.Null` in tests that don't assert logs.
 
 ## Debugging runbook
@@ -74,11 +74,11 @@ Two complementary approaches:
 1. **Live visual/UI-drive skill:** load the installed `terminal-browser` skill (`~/.agents/skills/terminal-browser/SKILL.md`). It opens a real browser in a split terminal pane and exposes `terminal-browser action` commands to snapshot, click, fill, eval, and screenshot the running app at `http://127.0.0.1:8090` — best when a human wants to watch the agent drive the UI. Use a throwaway `DYMO_DATA_DIR` and avoid clicking Print unless real hardware output is intended.
 2. **Headless Chromium + CDP (repeatable, no npm):** start `chromium --headless=new --no-sandbox --remote-debugging-port=9222 --user-data-dir=$(mktemp -d) http://127.0.0.1:8090/`, attach to `/json` with Node's built-in WebSocket, and `Runtime.evaluate` DOM assertions/click/input/`Page.captureScreenshot`; inject the API token with `Page.addScriptToEvaluateOnNewDocument` (`localStorage.setItem('dymoApiToken', ...)`) before navigation when auth is enabled. Capture `Runtime.exceptionThrown` and assert no console errors; test QR field types, payload preview, focus retention, dirty prompts, and sheet flow. Use `Emulation.setDeviceMetricsOverride` for responsive checks.
 
-Static companion checks: `node --check web/app.js web/qr.js`, `curl -H "Authorization: Bearer $TOKEN" ...` for API edge cases, decode QR export with a scanner (`zbarimg`) when available.
+Static companion checks: `for f in web/*.js; do node --check "$f" || exit 1; done`, `curl -H "Authorization: Bearer $TOKEN" ...` for API edge cases, decode QR export with a scanner (`zbarimg`) when available.
 
 ## Testing expectations
 
 - Protocol byte tests, mock wire tests, backend/SQLite tests (including legacy import), HTTP loopback tests, and media raster tests must stay green (`blood test`).
-- Frontend: `node --check web/app.js web/qr.js`; exercise via headless Chromium/API when changing UI; verify no JS exceptions.
+- Frontend: `for f in web/*.js; do node --check "$f" || exit 1; done`; exercise via headless Chromium/API when changing UI; verify no JS exceptions.
 - Cross-build: `BLOOD_CPU=generic blood build --target linux-arm64 -o /tmp/dymo-server-arm64` with an aarch64 glibc+libusb sysroot; Pi Zero 2 W needs 64-bit OS and `BLOOD_CPU=generic`.
 - Cleanup: remove temporary test data, binaries and probes before finishing; never commit `data/`, binaries, or credentials.

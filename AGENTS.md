@@ -6,7 +6,7 @@ fields, error conventions, hardware debugging, and cross-build/test commands.
 
 Quick commands: `blood check`, `blood test`, `blood lint`,
 `blood build -o dymo-server`, `blood run dymo.web.main`,
-`blood run dymo.main -- status|print`, `node --check web/app.js`.
+`blood run dymo.main -- status|print`, `for f in web/*.js; do node --check "$f" || exit 1; done`.
 
 Rules of thumb:
 - Keep `driver/` independent of `server/`; protocol/media/driver/transport stay reusable.

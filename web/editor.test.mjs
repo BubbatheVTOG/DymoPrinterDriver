@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+require('./model.js');
+require('./geometry.js');
+require('./templates.js');
+require('./io.js');
+require('./rulers.js');
+
+const M = globalThis.DymoModel;
+const G = globalThis.DymoGeometry;
+const T = globalThis.DymoTemplates;
+
+test('model sanitizes elements and preserves editor metadata', () => {
+  const design = M.sanitizeDesign({
+    name: 'Test',
+    width_mm: 32,
+    length_mm: 56,
+    elements: [
+      { id: 'a', type: 'text', text: 'Hello', rotation: 405, visible: false, locked: true, groupId: 'g1' },
+      { id: 'b', type: 'rect', x: 10, y: 20, w: 30, h: 40 },
+    ],
+  });
+  assert.equal(design.name, 'Test');
+  assert.equal(design.elements.length, 2);
+  assert.equal(design.elements[0].rotation, 405);
+  assert.equal(design.elements[0].visible, false);
+  assert.equal(design.elements[0].locked, true);
+  assert.equal(design.elements[0].groupId, 'g1');
+  assert.equal(design.elements[1].visible, true);
+  assert.equal(design.elements[1].locked, false);
+});
+
+test('model cloneElements remaps ids and groups while offsetting geometry', () => {
+  const source = [
+    { id: 'a', type: 'rect', x: 10, y: 20, w: 30, h: 40, groupId: 'g1', locked: true },
+    { id: 'b', type: 'line', x1: 1, y1: 2, x2: 3, y2: 4, groupId: 'g1', locked: true },
+  ].map(M.normalizeElement);
+  const copies = M.cloneElements(source, { dx: 5, dy: 6 });
+  assert.notEqual(copies[0].id, source[0].id);
+  assert.notEqual(copies[1].id, source[1].id);
+  assert.equal(copies[0].groupId, copies[1].groupId);
+  assert.notEqual(copies[0].groupId, source[0].groupId);
+  assert.equal(copies[0].x, 15);
+  assert.equal(copies[1].x1, 6);
+  assert.equal(copies[0].locked, false);
+});
+
+test('geometry handles rotation, AABB, snapping and alignment', () => {
+  const p = G.rotatePoint(10, 0, 0, 0, 90);
+  assert.ok(Math.abs(p.x) < 1e-6 && Math.abs(p.y - 10) < 1e-6);
+  const b = G.rotatedBounds({ x: 0, y: 0, w: 20, h: 10 }, 90);
+  assert.ok(Math.abs(b.w - 10) < 1e-6 && Math.abs(b.h - 20) < 1e-6);
+  const snap = G.snapDelta({ x: 0, y: 0, w: 20, h: 10 }, 4, 98, [0, 100], [0, 100], 8);
+  assert.equal(snap.dx, 0);
+  assert.equal(snap.dy, 100);
+  assert.deepEqual(snap.guides.x, [0]);
+  assert.deepEqual(snap.guides.y, [100]);
+  const els = [
+    { type: 'rect', x: 10, y: 10, w: 20, h: 10 },
+    { type: 'rect', x: 50, y: 40, w: 10, h: 10 },
+  ];
+  assert.equal(G.alignElements(els, (el) => ({ x: el.x, y: el.y, w: el.w, h: el.h }), 'left'), true);
+  assert.equal(els[0].x, 10);
+  assert.equal(els[1].x, 10);
+});
+
+test('templates build usable designs and calibration pattern', () => {
+  const list = T.list();
+  assert.ok(list.length >= 7);
+  for (const tpl of list) {
+    const design = T.build(tpl.id, { width_mm: 27, length_mm: 87 });
+    assert.ok(design.elements.length > 0, `${tpl.id} should have elements`);
+  }
+  const cal = T.buildCalibration(56, 32);
+  assert.ok(cal.elements.length > 5);
+  assert.equal(cal.width_mm, 56);
+  assert.equal(cal.length_mm, 32);
+  const compact = T.buildCalibration(12, 47);
+  assert.ok(compact.elements.length > 0);
+});
+
+test('IO helpers sanitize filenames and decode data URLs', async () => {
+  const IO = globalThis.DymoIO;
+  assert.equal(IO.safeFilename('  My: Label / 1  ', 'fallback'), 'My- Label - 1');
+  assert.equal(IO.safeFilename('', 'fallback'), 'fallback');
+  const blob = IO.dataUrlToBlob('data:text/plain;base64,aGVsbG8=');
+  assert.equal(await blob.text(), 'hello');
+});

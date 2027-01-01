@@ -62,8 +62,8 @@ exact LW5 frames over the wire.
 
 The server uses Blood's `pkg/http`, `pkg/sql.sqlite` (pure-Blood SQLite),
 `pkg/image` and the driver. It binds `127.0.0.1:8080` by default and serves the
-static web app and JSON API. Exposing it on the LAN requires both
-`DYMO_BIND=any` and a non-empty `DYMO_API_TOKEN`; API calls then need
+static web app and JSON API. Set `DYMO_BIND=any` to expose it on the LAN. A
+bearer token is optional: when `DYMO_API_TOKEN` is set, `/api/*` calls need
 `Authorization: Bearer <token>` (the browser app prompts once and stores the
 token locally). State-changing requests with a cross-origin `Origin` header are
 rejected with 403, and API responses send `Cache-Control: no-store`.
@@ -89,6 +89,11 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 │   └── *_tests.blood      # persistence, queue, API tests
 ├── web/                   # browser label designer (no build step)
 │   ├── index.html, style.css, app.js
+│   ├── model.js           # pure design model + element normalization
+│   ├── geometry.js        # rotation, bounds, snapping, alignment helpers
+│   ├── templates.js       # starter label templates + calibration pattern
+│   ├── io.js              # JSON/PNG export and file import helpers
+│   ├── rulers.js          # millimeter ruler canvas renderers
 │   └── qr.js              # offline QR encoder (byte mode, v1-10, ECC L/M/Q/H)
 ├── docs/images/           # README screenshots and graphics
 ├── demo/                  # small hardware demo CLI (dymo.main)
@@ -114,7 +119,8 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 ```sh
 blood check
 blood test
-node --test web/qr.test.mjs
+for f in web/*.js; do node --check "$f" || exit 1; done
+node --test web/*.test.mjs
 blood build -o dymo-server
 
 ./dymo-server
@@ -141,8 +147,8 @@ BLOOD_CPU=generic blood build --target linux-arm64 -o dymo-server-arm64
 | `DYMO_DATA_DIR` | `data` | SQLite database directory (`dymo.db`) |
 | `DYMO_WEB_DIR` | `web` | Static web app directory |
 | `DYMO_LOG_LEVEL` | `info` | Set to `debug` for USB/printer probe and successful I/O logs |
-| `DYMO_BIND` | `127.0.0.1` | Listen interface: `127.0.0.1`/`localhost` (default) or `any`/`0.0.0.0` (LAN, requires token) |
-| `DYMO_API_TOKEN` | empty | Bearer token required for `/api/*` when set; mandatory when binding non-loopback |
+| `DYMO_BIND` | `127.0.0.1` | Listen interface: `127.0.0.1`/`localhost` (default) or `any`/`0.0.0.0` (LAN) |
+| `DYMO_API_TOKEN` | empty | Optional bearer token for `/api/*` when set; not required for LAN binding |
 
 ### Driver demo CLI
 
@@ -160,11 +166,24 @@ blood run dymo.main -- print "HELLO"
   endpoint handles); duplicate, delete, reorder layers, undo/redo (`Ctrl+Z`,
   `Ctrl+Shift+Z`/`Ctrl+Y`), arrow-key nudge, `Ctrl+D` duplicate, `Ctrl+S` save.
   Drop image files directly onto the canvas. Properties panel edits text/font/
-  size/alignment/wrap width, shape stroke/fill/radius, geometry, and QR content
-  (Wi-Fi password can be revealed). Zoom selector (Fit/100/150/200%) with
-  scrollable canvas. Unsaved changes prompt before New/Load/unload; invalid QR
-  or images or text extending outside the label block printing with a clear
+  size/alignment/wrap width, shape stroke/fill/radius, rotation, geometry, and
+  QR content (Wi-Fi password can be revealed). Zoom selector (Fit/100/150/200%)
+  with scrollable canvas. Unsaved changes prompt before New/Load/unload; invalid
+  QR or images or text extending outside the label block printing with a clear
   message.
+- **Editing tools** — multi-select with Shift/Ctrl-click or Shift-drag marquee;
+  group/ungroup (`Ctrl+G` / `Ctrl+Shift+G`); align selection; rotate 90° or enter
+  an angle; snap moves to label edges, safe margins, center and other elements
+  with visible guides; millimeter rulers; safe-area margin overlay; layer
+  hide/lock controls; right-click/touch context menu; clipboard copy/cut/paste
+  (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`); select all (`Ctrl+A`).
+- **Starter templates** — address, return address, 5XL shipping, guest Wi-Fi,
+  asset tag, cable label, name badge, and calibration pattern, each using the
+  matching label dimensions.
+- **Design files and drafts** — export/import label JSON, export a 300 DPI PNG,
+  and autosave unsaved work to browser storage with recovery after reload.
+- **Print calibration** — the Printer tab can queue a generated calibration
+  test label using the current label dimensions without replacing the design.
 - **QR payload builder** — turns messages into scannable QR content: Text/URL,
   Wi-Fi join string (`WIFI:`), Contact vCard, or Email (`mailto:`). Choose error
   correction L/M/Q/H. Encoding happens offline in `web/qr.js`.

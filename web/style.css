@@ -177,15 +177,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .muted { color: var(--muted); font-size: 11px; }
 .hint { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
 
-.palette { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; }
 .palette-item {
   display: flex; align-items: center; gap: 8px;
   border: 1px solid var(--border); background: var(--panel-soft);
-  border-radius: 10px; padding: 8px 9px;
+  border-radius: 10px; padding: 8px 9px; min-width: 0;
   font-size: 12px; font-weight: 600; color: var(--text-soft);
   transition: all 0.18s var(--ease);
   user-select: none;
 }
+.palette-item > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-item:hover { background: #fff; border-color: #c7ccf7; color: var(--accent); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
 .palette-item:active { transform: translateY(0) scale(0.98); cursor: grabbing; }
 .palette-icon {
@@ -237,7 +238,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   border-color: #a5b4fc; box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .field-grid { display: grid; gap: 8px; }
-.field-grid.two { grid-template-columns: 1fr 1fr; }
+.field-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.field-grid.one { grid-template-columns: 1fr; }
+.field-grid.one .btn { white-space: normal; }
+.field-inline { flex-direction: row; align-items: center; gap: 7px; min-height: 36px; }
+.field input[type="checkbox"] { width: 17px; height: 17px; min-height: 0; padding: 0; border-radius: 4px; accent-color: var(--accent); }
 .size-section { border-top: 1px solid var(--border); padding-top: 14px; }
 
 /* Workspace */
@@ -719,4 +724,76 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* Editors: rulers, layers, context menu and contextual toolbar toggles */
+.canvas-frame {
+  display: grid;
+  grid-template-columns: 26px auto;
+  grid-template-rows: 22px auto;
+  align-items: end;
+  justify-items: start;
+}
+.canvas-frame.no-rulers { display: block; }
+.canvas-frame.no-rulers .ruler,
+.canvas-frame.no-rulers .ruler-corner { display: none; }
+.canvas-frame #editor-canvas { grid-column: 2; grid-row: 2; }
+.ruler-corner {
+  width: 26px; height: 22px;
+  grid-column: 1; grid-row: 1;
+  background: #eef1f7;
+  border-right: 1px solid #cbd5e1;
+  border-bottom: 1px solid #cbd5e1;
+}
+.ruler { display: block; }
+.ruler-h { grid-column: 2; grid-row: 1; }
+.ruler-v { grid-column: 1; grid-row: 2; }
+
+.tool-btn.toggle.active {
+  background: var(--accent-soft);
+  border-color: #dbe0ff;
+  color: var(--accent);
+}
+.btn:disabled { opacity: 0.45; cursor: default; }
+.inspector-grid.three { grid-template-columns: repeat(3, 1fr); }
+
+.layer-row.hidden-layer .layer-name { opacity: 0.55; text-decoration: line-through; }
+.layer-row.locked-layer { background: var(--panel-soft); }
+.layer-row.locked-layer .layer-name { font-style: italic; }
+
+.context-menu {
+  position: fixed;
+  z-index: 120;
+  min-width: 190px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow: var(--shadow-pop);
+}
+.context-menu[hidden] { display: none !important; }
+.context-item {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+.context-item:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+.context-item.danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+.context-item:disabled { opacity: 0.4; cursor: default; }
+
+.head-actions { display: inline-flex; align-items: center; gap: 6px; }
+
+@media (max-width: 1024px) {
+  .canvas-frame { grid-template-columns: 26px auto; grid-template-rows: 22px auto; }
+  .context-item { min-height: 44px; font-size: 14px; }
+  .panel-left .btn,
+  .inspector .btn,
+  .section-head .head-actions .btn { min-height: 44px; }
 }

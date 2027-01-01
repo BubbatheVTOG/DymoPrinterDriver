@@ -1,0 +1,148 @@
+/* Pure label design model helpers shared by the editor, templates and import/export. */
+(function (root) {
+  'use strict';
+
+  const PX_PER_MM = 300 / 25.4;
+  const SAFE_MARGIN_MM = 2;
+  const FONTS = [
+    ['sans-serif', 'Sans'],
+    ['"DejaVu Sans", Arial, sans-serif', 'DejaVu Sans'],
+    ['Georgia, serif', 'Serif'],
+    ['"DejaVu Sans Mono", monospace', 'Mono'],
+  ];
+
+  function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+  }
+
+  function uid(prefix = 'e') {
+    return prefix + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
+  }
+
+  function mmToPx(mm) {
+    return Math.floor(Number(mm) * PX_PER_MM);
+  }
+
+  function safeMarginMm(design) {
+    const minDim = Math.min(Number(design && design.width_mm) || 0, Number(design && design.length_mm) || 0);
+    return minDim > 0 ? Math.min(SAFE_MARGIN_MM, minDim * 0.15) : SAFE_MARGIN_MM;
+  }
+
+  function blankDesign() {
+    return { version: 1, name: 'Untitled Label', width_mm: 27, length_mm: 87, elements: [] };
+  }
+
+  function designDims(d) {
+    return { w: Math.max(1, mmToPx(d.length_mm)), h: Math.max(1, mmToPx(d.width_mm)) };
+  }
+
+  function isSafeImageDataUrl(src) {
+    return typeof src === 'string' && /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(src);
+  }
+
+  function normalizeElement(el) {
+    const e = el && typeof el === 'object' ? { ...el } : {};
+    e.id = e.id == null || e.id === '' ? uid() : String(e.id);
+    const allowed = ['text', 'rect', 'ellipse', 'line', 'image', 'qr'];
+    if (typeof e.type !== 'string' || !allowed.includes(e.type)) e.type = 'rect';
+    if (e.type === 'text') {
+      e.text = typeof e.text === 'string' ? e.text : 'Text';
+      e.fontFamily = e.fontFamily || 'sans-serif';
+      e.fontSize = Number(e.fontSize) || 56;
+      e.bold = e.bold !== false;
+      e.italic = !!e.italic;
+      e.align = e.align || 'left';
+      e.wrapWidth = Number.isFinite(Number(e.wrapWidth)) ? Math.max(0, Number(e.wrapWidth)) : 0;
+      e.x = Number(e.x) || 0;
+      e.y = Number(e.y) || 0;
+    } else if (e.type === 'line') {
+      e.x1 = Number(e.x1) || 0; e.y1 = Number(e.y1) || 0;
+      e.x2 = Number(e.x2) || 120; e.y2 = Number(e.y2) || 0;
+      e.strokeWidth = Number(e.strokeWidth) || 6;
+    } else if (e.type === 'qr') {
+      e.x = Number(e.x) || 0; e.y = Number(e.y) || 0;
+      e.w = Number(e.w) || 200; e.h = e.w;
+      e.qrType = e.qrType || 'text';
+      e.data = typeof e.data === 'string' ? e.data : 'https://example.com';
+      e.fields = e.fields && typeof e.fields === 'object' ? { ...e.fields } : {};
+      e.ecl = e.ecl || 'M';
+    } else if (e.type === 'image') {
+      e.x = Number(e.x) || 0; e.y = Number(e.y) || 0;
+      e.w = Number(e.w) || 180; e.h = Number(e.h) || 120;
+      e.data = typeof e.data === 'string' && isSafeImageDataUrl(e.data) ? e.data : '';
+      e.name = typeof e.name === 'string' && e.name ? e.name : 'Image';
+    } else {
+      e.x = Number(e.x) || 0; e.y = Number(e.y) || 0;
+      e.w = Number(e.w) || 160; e.h = Number(e.h) || 90;
+      e.strokeWidth = Number.isFinite(Number(e.strokeWidth)) ? Number(e.strokeWidth) : 6;
+      e.fill = !!e.fill;
+      if (e.type === 'rect') e.radius = Number(e.radius) || 0;
+    }
+    e.rotation = Number.isFinite(Number(e.rotation)) ? Number(e.rotation) : 0;
+    if (e.type === 'line') e.rotation = 0;
+    e.visible = e.visible !== false;
+    e.locked = !!e.locked;
+    if (e.groupId == null || e.groupId === '') delete e.groupId;
+    else e.groupId = String(e.groupId);
+    return e;
+  }
+
+  function sanitizeDesign(raw) {
+    const d = raw && typeof raw === 'object' ? raw : {};
+    const out = blankDesign();
+    out.name = typeof d.name === 'string' && d.name.trim() ? d.name : 'Untitled Label';
+    out.width_mm = Number.isFinite(Number(d.width_mm)) ? clamp(Number(d.width_mm), 5, 105) : 27;
+    out.length_mm = Number.isFinite(Number(d.length_mm)) ? clamp(Number(d.length_mm), 10, 200) : 87;
+    out.elements = Array.isArray(d.elements) ? d.elements.filter(Boolean).map(normalizeElement) : [];
+    return out;
+  }
+
+  function cloneElement(el) {
+    return JSON.parse(JSON.stringify(el));
+  }
+
+  function cloneElements(elements, opts = {}) {
+    const dx = Number(opts.dx) || 0;
+    const dy = Number(opts.dy) || 0;
+    const newIds = opts.newIds !== false;
+    const remapGroups = opts.remapGroups !== false;
+    const groupMap = new Map();
+    return elements.map((source) => {
+      const copy = cloneElement(source);
+      if (newIds) copy.id = uid();
+      if (dx || dy) {
+        if (copy.type === 'line') {
+          copy.x1 = Math.round(copy.x1 + dx); copy.x2 = Math.round(copy.x2 + dx);
+          copy.y1 = Math.round(copy.y1 + dy); copy.y2 = Math.round(copy.y2 + dy);
+        } else {
+          copy.x = Math.round(copy.x + dx);
+          copy.y = Math.round(copy.y + dy);
+        }
+      }
+      if (remapGroups && copy.groupId) {
+        if (!groupMap.has(copy.groupId)) groupMap.set(copy.groupId, uid('g'));
+        copy.groupId = groupMap.get(copy.groupId);
+      }
+      copy.locked = false;
+      copy.visible = true;
+      return copy;
+    });
+  }
+
+  root.DymoModel = {
+    PX_PER_MM,
+    SAFE_MARGIN_MM,
+    FONTS,
+    clamp,
+    uid,
+    mmToPx,
+    safeMarginMm,
+    blankDesign,
+    designDims,
+    isSafeImageDataUrl,
+    normalizeElement,
+    sanitizeDesign,
+    cloneElement,
+    cloneElements,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

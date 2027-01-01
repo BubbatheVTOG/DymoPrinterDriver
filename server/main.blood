@@ -31,8 +31,10 @@ pub fn main() -> u8 needs { std.sys.Env } {
                 return 1
             }
             if bind_any && api_token.len() == 0 {
-                std.sys.Stdio.eprintln("dymo web: DYMO_BIND=${bind_raw} exposes the server on the network; set DYMO_API_TOKEN to a non-empty access token or use the default loopback bind")
-                return 1
+                std.Log.log(std.log.Level.Warn, "dymo.server", "lan_without_auth", [
+                    std.log.Field.Str("bind", "any"),
+                    std.log.Field.Str("detail", "LAN access is unauthenticated; set DYMO_API_TOKEN to require a bearer token"),
+                ])
             }
             let bind_addr: u32 = if bind_any { http.ANY_ADDR } else { http.LOOPBACK }
             std.sys.Fs.make_dir_all(data_dir)?
