@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="Architecture: browser UI talks to the Blood HTTP server and SQLite queue, which drives the LabelWriter over libusb">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#818cf8"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#020617" flood-opacity="0.35"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1L9 5L1 9Z" fill="#818cf8"/>
+    </marker>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#e0e7ff" opacity="0.16"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="360" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="360" rx="24" fill="url(#dots)"/>
+
+  <text x="48" y="54" fill="#e0e7ff" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="700">How it fits together</text>
+  <text x="48" y="80" fill="#a5b4fc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13">Browser to USB in one small, dependency-light stack</text>
+
+  <!-- Node 1: Browser -->
+  <g filter="url(#shadow)">
+    <rect x="48" y="118" width="190" height="136" rx="16" fill="#111c36" stroke="#334155" stroke-width="1.5"/>
+  </g>
+  <rect x="62" y="132" width="42" height="42" rx="12" fill="url(#accent)"/>
+  <path d="M72 145h22v14H72zM77 163h12M83 159v4" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="116" y="149" fill="#f8fafc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">Browser UI</text>
+  <text x="116" y="167" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">Desktop · mobile</text>
+  <text x="64" y="201" fill="#cbd5e1" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">Canvas label designer</text>
+  <text x="64" y="220" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">QR · images · print queue</text>
+  <text x="64" y="239" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">No build step</text>
+
+  <!-- Arrow 1 -->
+  <line x1="242" y1="186" x2="278" y2="186" stroke="#818cf8" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="260" y="174" text-anchor="middle" fill="#a5b4fc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="10">HTTP</text>
+
+  <!-- Node 2: Server + SQLite -->
+  <g filter="url(#shadow)">
+    <rect x="286" y="118" width="238" height="136" rx="16" fill="#111c36" stroke="#4f46e5" stroke-width="1.8"/>
+  </g>
+  <rect x="300" y="132" width="42" height="42" rx="12" fill="#1e293b" stroke="#475569"/>
+  <path d="M311 145h20v5h-20zM311 153h20v5h-20zM311 161h20v5h-20z" fill="#818cf8"/>
+  <text x="354" y="149" fill="#f8fafc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">Blood server</text>
+  <text x="354" y="167" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">pkg/http · SQLite</text>
+  <text x="302" y="201" fill="#cbd5e1" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">JSON API + static web app</text>
+  <text x="302" y="220" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">Labels · jobs · printer snapshot</text>
+  <text x="302" y="239" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">Queue tick: 1 job / 200 ms</text>
+
+  <!-- Arrow 2 -->
+  <line x1="526" y1="186" x2="562" y2="186" stroke="#818cf8" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="544" y="174" text-anchor="middle" fill="#a5b4fc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="10">PNG</text>
+
+  <!-- Node 3: Driver -->
+  <g filter="url(#shadow)">
+    <rect x="570" y="118" width="204" height="136" rx="16" fill="#111c36" stroke="#334155" stroke-width="1.5"/>
+  </g>
+  <rect x="584" y="132" width="42" height="42" rx="12" fill="#1e293b" stroke="#475569"/>
+  <path d="M596 144l9 5v10l-9 5-9-5v-10z" fill="none" stroke="#818cf8" stroke-width="2.2" stroke-linejoin="round"/>
+  <circle cx="596" cy="154" r="2.6" fill="#818cf8"/>
+  <text x="638" y="149" fill="#f8fafc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">LW5 driver</text>
+  <text x="638" y="167" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">Blood</text>
+  <text x="586" y="201" fill="#cbd5e1" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">Geometry + raster codecs</text>
+  <text x="586" y="220" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">Status handshake · lock</text>
+  <text x="586" y="239" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">Scripted mock transport</text>
+
+  <!-- Arrow 3 -->
+  <line x1="776" y1="186" x2="812" y2="186" stroke="#818cf8" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="794" y="174" text-anchor="middle" fill="#a5b4fc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="10">USB</text>
+
+  <!-- Node 4: libusb -->
+  <g filter="url(#shadow)">
+    <rect x="820" y="118" width="148" height="136" rx="16" fill="#111c36" stroke="#334155" stroke-width="1.5"/>
+  </g>
+  <rect x="834" y="132" width="42" height="42" rx="12" fill="#1e293b" stroke="#475569"/>
+  <path d="M846 153h18M855 144v18" stroke="#818cf8" stroke-width="2.4" stroke-linecap="round"/>
+  <text x="886" y="149" fill="#f8fafc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700">libusb</text>
+  <text x="886" y="167" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">C shim</text>
+  <text x="836" y="201" fill="#cbd5e1" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">Portable USB I/O</text>
+  <text x="836" y="220" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">Linux · macOS</text>
+  <text x="836" y="239" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">Windows: WinUSB</text>
+
+  <!-- Arrow 4 -->
+  <line x1="970" y1="186" x2="1006" y2="186" stroke="#818cf8" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- Node 5: Printer -->
+  <g filter="url(#shadow)">
+    <rect x="1014" y="118" width="138" height="136" rx="16" fill="#111c36" stroke="#334155" stroke-width="1.5"/>
+  </g>
+  <rect x="1028" y="132" width="42" height="42" rx="12" fill="url(#accent)"/>
+  <path d="M1038 143h22v13h-22zM1041 156h16v8h-16zM1047 149h4" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+  <text x="1080" y="149" fill="#f8fafc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">LabelWriter</text>
+  <text x="1080" y="167" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">DYMO</text>
+  <text x="1030" y="201" fill="#cbd5e1" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">550 / 550 Turbo</text>
+  <text x="1030" y="220" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">5XL</text>
+  <text x="1030" y="239" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11">300 DPI</text>
+
+  <!-- Footer pills -->
+  <g font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11" font-weight="600">
+    <rect x="48" y="292" width="176" height="30" rx="15" fill="#172554" stroke="#3730a3"/>
+    <text x="136" y="312" text-anchor="middle" fill="#c7d2fe">Linux x86_64</text>
+    <rect x="236" y="292" width="214" height="30" rx="15" fill="#172554" stroke="#3730a3"/>
+    <text x="343" y="312" text-anchor="middle" fill="#c7d2fe">Raspberry Pi Zero 2 W · arm64</text>
+    <rect x="462" y="292" width="138" height="30" rx="15" fill="#172554" stroke="#3730a3"/>
+    <text x="531" y="312" text-anchor="middle" fill="#c7d2fe">macOS · Windows</text>
+    <rect x="612" y="292" width="170" height="30" rx="15" fill="#172554" stroke="#3730a3"/>
+    <text x="697" y="312" text-anchor="middle" fill="#c7d2fe">SQLite persistence</text>
+    <rect x="794" y="292" width="166" height="30" rx="15" fill="#172554" stroke="#3730a3"/>
+    <text x="877" y="312" text-anchor="middle" fill="#c7d2fe">Structured JSONL logs</text>
+    <rect x="972" y="292" width="180" height="30" rx="15" fill="#172554" stroke="#3730a3"/>
+    <text x="1062" y="312" text-anchor="middle" fill="#c7d2fe">Offline QR encoder</text>
+  </g>
+</svg>

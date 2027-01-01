@@ -1,11 +1,75 @@
-# DYMO LabelWriter 550 — Blood driver, web server and label designer
+<p align="center">
+  <img src="docs/images/hero-banner.jpg" alt="DYMO LabelWriter label printing workspace illustration" width="100%">
+</p>
 
-A cross-platform driver for the DYMO LabelWriter 550 / 550 Turbo / 5XL (LW5
-raster protocol) written in [Blood](https://github.com/anomalyco/blood), plus a
-local web server and browser app for designing labels, printing them, and
-monitoring the printer and print queue.
+<h1 align="center">DYMO LabelWriter 550</h1>
 
-## Layout
+<p align="center">
+  A cross-platform driver for the DYMO LabelWriter 550 / 550 Turbo / 5XL (LW5 raster protocol)
+  written in <a href="https://github.com/anomalyco/blood">Blood</a>, with a local web server,
+  SQLite-backed print queue, and a label designer for desktop, phone and tablet.
+</p>
+
+<p align="center">
+  <img alt="Blood 0.0.29" src="https://img.shields.io/badge/Blood-0.0.29-4f46e5?style=flat-square">
+  <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-0f172a?style=flat-square">
+  <img alt="Raspberry Pi Zero 2 W arm64 cross-build" src="https://img.shields.io/badge/Raspberry%20Pi%20Zero%202%20W-arm64%20cross--build-0f9f6e-0f172a?style=flat-square">
+  <img alt="Web UI without a build step" src="https://img.shields.io/badge/web%20UI-no%20build%20step-4f46e5?style=flat-square">
+</p>
+
+## Highlights
+
+- **One small stack** — Blood driver, HTTP server, SQLite queue and static browser app. The device needs no Node toolchain.
+- **Design labels in the browser** — 300 DPI canvas, text, shapes, lines, images, offline QR codes, layers, inspector, saved labels, print queue and printer dashboard.
+- **Works on phones and tablets** — responsive touch layout with bottom navigation and slide-up panels, while desktop keeps the three-column workspace.
+- **Runs on a Raspberry Pi Zero 2 W** — cross-compiles from x86_64 (or newer arm64) to Linux arm64 with `BLOOD_CPU=generic`; see [Raspberry Pi Zero 2 W](#raspberry-pi-zero-2-w-and-other-targets).
+- **Reliable printing** — jobs are persisted, resumed after restart, and retried automatically when the printer comes back; the queue prints at most one copy per 200 ms tick.
+- **Built to debug** — structured JSONL I/O logs, typed errors with operation context, and a scripted mock `Usb` transport for deterministic tests.
+
+## Web UI
+
+<p align="center">
+  <img src="docs/images/ui-desktop.png" alt="DYMO Studio desktop label designer with canvas, inspector, layers, saved labels and print queue" width="100%">
+</p>
+<p align="center"><sub>Desktop workspace: label canvas, element palette, saved labels, inspector, layers and printer status.</sub></p>
+
+The same app switches to a touch layout at or below 1024 px:
+
+<p align="center">
+  <img src="docs/images/ui-mobile.png" alt="DYMO Studio mobile label designer" width="220">
+  <img src="docs/images/ui-mobile-edit.png" alt="DYMO Studio mobile inspector sheet" width="220">
+  <img src="docs/images/ui-mobile-printer.png" alt="DYMO Studio mobile printer status sheet" width="220">
+</p>
+<p align="center"><sub>Phone/tablet layout: editor, slide-up inspector and printer dashboard.</sub></p>
+
+## Hardware
+
+<p align="center">
+  <img src="docs/images/printer-desk.jpg" alt="DYMO LabelWriter 550 printing labels on a desk" width="760">
+</p>
+<p align="center"><sub>DYMO LabelWriter 550 on the desk, driven by the Blood server and web queue.</sub></p>
+
+## Architecture
+
+<p align="center">
+  <img src="docs/images/architecture.svg" alt="Architecture diagram: browser UI to Blood HTTP server and SQLite queue, then LW5 driver, libusb and DYMO LabelWriter" width="100%">
+</p>
+
+The driver is split into a pure protocol layer, stateful driver operations over
+the `Usb` service, and a live libusb transport. Tests replace `Usb` with a
+scripted mock that records every write and replays read outcomes, asserting the
+exact LW5 frames over the wire.
+
+The server uses Blood's `pkg/http`, `pkg/sql.sqlite` (pure-Blood SQLite),
+`pkg/image` and the driver. It binds `127.0.0.1:8080` by default and serves the
+static web app and JSON API. Exposing it on the LAN requires both
+`DYMO_BIND=any` and a non-empty `DYMO_API_TOKEN`; API calls then need
+`Authorization: Bearer <token>` (the browser app prompts once and stores the
+token locally). State-changing requests with a cross-origin `Origin` header are
+rejected with 403, and API responses send `Cache-Control: no-store`.
+
+<details>
+<summary><strong>Project layout</strong></summary>
 
 ```
 .
@@ -26,24 +90,16 @@ monitoring the printer and print queue.
 ├── web/                   # browser label designer (no build step)
 │   ├── index.html, style.css, app.js
 │   └── qr.js              # offline QR encoder (byte mode, v1-10, ECC L/M/Q/H)
+├── docs/images/           # README screenshots and graphics
 ├── demo/                  # small hardware demo CLI (dymo.main)
 └── package.lock
 ```
 
-The driver is split into a pure protocol layer, stateful driver operations over
-the `Usb` service, and a live libusb transport. Tests replace `Usb` with a
-scripted mock that records every write and replays read outcomes, asserting the
-exact LW5 frames over the wire.
+</details>
 
-The server uses Blood's `pkg/http`, `pkg/sql.sqlite` (pure-Blood SQLite),
-`pkg/image` and the driver. It binds `127.0.0.1:8080` by default and serves the
-static web app and JSON API. Exposing it on the LAN requires both
-`DYMO_BIND=any` and a non-empty `DYMO_API_TOKEN`; API calls then need
-`Authorization: Bearer <token>` (the browser app prompts once and stores the
-token locally). State-changing requests with a cross-origin `Origin` header are
-rejected with 403, and API responses send `Cache-Control: no-store`.
+## Quick start
 
-## Requirements
+### Requirements
 
 - Blood `0.0.29` on `PATH`
 - Clang 16+
@@ -53,7 +109,7 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
   or `0922:002a`), with permissions for its `/dev/bus/usb/*` node on Linux
 - A modern browser; no Node/npm build step is needed
 
-## Build and run
+### Build and run
 
 ```sh
 blood check
@@ -71,7 +127,13 @@ Or directly through the Blood runner:
 blood run dymo.web.main
 ```
 
-Environment variables:
+Cross-compile for a Raspberry Pi Zero 2 W (64-bit OS) from x86_64 or newer arm64:
+
+```sh
+BLOOD_CPU=generic blood build --target linux-arm64 -o dymo-server-arm64
+```
+
+### Environment variables
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -123,6 +185,11 @@ blood run dymo.main -- print "HELLO"
   remaining, print status, density, bay status and head voltage. When the
   printer is offline or asleep, the last known state from SQLite is shown with
   a cached badge.
+- **Phone and tablet layout** — at or below 1024 px the editor switches to a
+  touch workspace with a bottom navigation bar, slide-up sheets for elements,
+  saved labels, inspector, queue and printer status, larger touch targets, and
+  drag-to-pan canvas scrolling; native pinch-zoom over the canvas is disabled
+  in favour of the Zoom selector. Desktop keeps the three-column layout.
 
 ## Logging and diagnostics
 
@@ -208,12 +275,12 @@ across the 57 mm print head (318 dots at 300 DPI) and 87 mm along the feed
 - If the printer is off/deep standby it may disappear from USB entirely; wake
   it with its power button before starting.
 
-## Target platforms and Raspberry Pi Zero 2 W
+## Raspberry Pi Zero 2 W and other targets
 
 | Target | Status | Notes |
 |---|---|---|
 | Linux x86_64 | supported | default build host |
-| Linux arm64 (Pi Zero 2 W) | cross-built | requires 64-bit Raspberry Pi OS (aarch64) |
+| Linux arm64 (Raspberry Pi Zero 2 W) | cross-built | requires 64-bit Raspberry Pi OS (aarch64) |
 | macOS arm64/x64 | libusb backend supported | Homebrew libusb; macOS 15+ |
 | Windows x64 | experimental | libusb WinUSB driver + import lib |
 

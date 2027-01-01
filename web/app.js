@@ -52,6 +52,8 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  const mobileLayout = window.matchMedia ? window.matchMedia('(max-width: 1024px)') : { matches: false };
+  const coarsePointer = window.matchMedia ? window.matchMedia('(pointer: coarse)') : { matches: false };
   const canvas = $('editor-canvas');
   const ctx = canvas.getContext('2d');
   const labelNameInput = $('label-name');
@@ -746,15 +748,40 @@
   }
 
   function applyZoom() {
-    if (state.zoom === 'fit') {
-      canvas.style.width = '';
-      canvas.style.maxWidth = '100%';
-    } else {
-      const pct = Number(state.zoom) || 100;
+    const scroll = $('canvas-scroll');
+    scroll.classList.remove('zoomed');
+    const setCanvasWidth = (px) => {
       canvas.style.maxWidth = 'none';
-      canvas.style.width = `${Math.round(canvas.width * pct / 100)}px`;
+      canvas.style.width = `${Math.max(1, Math.round(px))}px`;
+      canvas.style.height = 'auto';
+    };
+    const cs = getComputedStyle(scroll);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const availW = Math.max(60, scroll.clientWidth - padX);
+    const availH = Math.max(60, scroll.clientHeight - padY);
+
+    if (state.zoom === 'fit') {
+      const scale = Math.min(1, availW / Math.max(1, canvas.width), availH / Math.max(1, canvas.height));
+      setCanvasWidth(canvas.width * scale);
+      return;
     }
-    canvas.style.height = 'auto';
+    const pct = Number(state.zoom) || 100;
+    const width = canvas.width * pct / 100;
+    const height = canvas.height * pct / 100;
+    setCanvasWidth(width);
+    if (width > availW + 1 || height > availH + 1) scroll.classList.add('zoomed');
+  }
+
+  function updateResponsiveCopy() {
+    const mobile = mobileLayout.matches;
+    $('palette-hint').textContent = mobile ? 'Tap an item to add it to the label.' : 'Drag onto the label or click to add.';
+    $('inspector-empty-text').textContent = mobile
+      ? 'Tap an element on the label to edit it, or add one from Add.'
+      : 'Select an element to edit it, or drag something from the left.';
+    $('canvas-caption').textContent = mobile
+      ? '300 DPI print preview · drag empty space to pan · use Zoom to scale'
+      : '300 DPI print preview · drag elements to move · corner handles to resize';
   }
 
   // ---- Element creation and editing ----------------------------------------
@@ -872,7 +899,10 @@
 
   function hitHandle(sel, x, y) {
     const b = elementBounds(sel);
-    const tol = 11 * (canvas.width / Math.max(1, canvas.getBoundingClientRect().width));
+    const perCss = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+    const baseTol = (coarsePointer.matches ? 18 : 11) * perCss;
+    const minDim = Math.min(Math.max(1, b.w), Math.max(1, b.h));
+    const tol = Math.min(baseTol, Math.max(8 * perCss, minDim * 0.22));
     const points = sel.type === 'line'
       ? [['start', sel.x1, sel.y1], ['end', sel.x2, sel.y2]]
       : handlePoints(b);
@@ -928,7 +958,7 @@
   }
 
   function onPointerDown(ev) {
-    if (ev.button !== 0) return;
+    if (state.activeDrag || ev.button !== 0) return;
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     ev.preventDefault();
     try { canvas.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
@@ -939,7 +969,7 @@
       if (handle) {
         state.before = snapshotDesign();
         state.activeDrag = {
-          mode: 'resize', handle, startX: p.x, startY: p.y,
+          mode: 'resize', handle, startX: p.x, startY: p.y, pointerId: ev.pointerId,
           orig: JSON.parse(JSON.stringify(sel)), bounds: elementBounds(sel),
         };
         canvas.classList.add('dragging');
@@ -956,17 +986,27 @@
       }
       state.before = snapshotDesign();
       state.activeDrag = {
-        mode: 'move', startX: p.x, startY: p.y,
+        mode: 'move', startX: p.x, startY: p.y, pointerId: ev.pointerId,
         orig: JSON.parse(JSON.stringify(hit)),
       };
       canvas.classList.add('dragging');
       drawEditor();
-    } else if (state.selectedId) {
-      state.selectedId = null;
-      drawEditor();
-      renderInspector();
-      renderLayers();
-      updateToolbar();
+    } else {
+      if (state.selectedId) {
+        state.selectedId = null;
+        drawEditor();
+        renderInspector();
+        renderLayers();
+        updateToolbar();
+      }
+      const scroll = $('canvas-scroll');
+      if (scroll.scrollWidth > scroll.clientWidth + 1 || scroll.scrollHeight > scroll.clientHeight + 1) {
+        state.activeDrag = {
+          mode: 'pan', startClientX: ev.clientX, startClientY: ev.clientY, pointerId: ev.pointerId,
+          scrollLeft: scroll.scrollLeft, scrollTop: scroll.scrollTop,
+        };
+        canvas.classList.add('dragging');
+      }
     }
   }
 
@@ -1037,6 +1077,13 @@
       }
       return;
     }
+    if (drag.pointerId != null && ev.pointerId !== drag.pointerId) return;
+    if (drag.mode === 'pan') {
+      const scroll = $('canvas-scroll');
+      scroll.scrollLeft = drag.scrollLeft - (ev.clientX - drag.startClientX);
+      scroll.scrollTop = drag.scrollTop - (ev.clientY - drag.startClientY);
+      return;
+    }
     const p = eventPoint(ev);
     const el = state.design.elements.find((e) => e.id === drag.orig.id);
     if (!el) return;
@@ -1065,9 +1112,11 @@
   function onPointerUp(ev) {
     const drag = state.activeDrag;
     if (!drag) return;
+    if (drag.pointerId != null && ev.pointerId !== drag.pointerId) return;
     try { canvas.releasePointerCapture(ev.pointerId); } catch { /* ignore */ }
     state.activeDrag = null;
     canvas.classList.remove('dragging');
+    if (drag.mode === 'pan') { canvas.style.cursor = ''; return; }
     const before = state.before;
     state.before = null;
     pushUndo(before);
@@ -1432,7 +1481,7 @@
   }
 
   async function loadLabel(id) {
-    if (state.dirty && !window.confirm('Discard unsaved changes and load this label?')) return;
+    if (state.dirty && !window.confirm('Discard unsaved changes and load this label?')) return false;
     try {
       const raw = await api('GET', `/api/labels/${id}`);
       const design = typeof raw === 'string' ? JSON.parse(raw) : raw;
@@ -1443,8 +1492,10 @@
       applyDesignReplacement(design);
       renderLabels();
       toast('Loaded ' + state.design.name);
+      return true;
     } catch (err) {
       toast('Load failed: ' + err.message, 'error');
+      return false;
     }
   }
 
@@ -1863,7 +1914,100 @@
   // ---- Event wiring ---------------------------------------------------------
 
   function bindEvents() {
+    const mobileBackdrop = $('mobile-backdrop');
+    const mobileNavButtons = Array.from(document.querySelectorAll('[data-mobile-panel]'));
+    const leftPanel = $('panel-left');
+    const rightPanel = $('panel-right');
+    const mobileBackground = ['.topbar', '.workspace', '.mobile-nav'].map((sel) => document.querySelector(sel)).filter(Boolean);
+    const mobileRightTitles = { design: 'Edit label', queue: 'Print queue', printer: 'Printer status' };
+    let activeMobilePanel = null;
+    let lastMobileTrigger = null;
+
+    function setMobileBackgroundInert(inert) {
+      mobileBackground.forEach((el) => {
+        if (inert) el.setAttribute('inert', '');
+        else el.removeAttribute('inert');
+      });
+    }
+
+    function clearMobilePanel(panel) {
+      panel.classList.remove('open');
+      panel.removeAttribute('role');
+      panel.removeAttribute('aria-modal');
+      panel.removeAttribute('aria-labelledby');
+    }
+
+    function closeMobilePanels(restoreFocus = true) {
+      if (!activeMobilePanel) return;
+      const focused = document.activeElement;
+      [leftPanel, rightPanel].forEach((panel) => {
+        if (focused instanceof HTMLElement && panel.contains(focused)) focused.blur();
+        clearMobilePanel(panel);
+      });
+      mobileBackdrop.classList.remove('show');
+      setMobileBackgroundInert(false);
+      mobileNavButtons.forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+      activeMobilePanel = null;
+      const trigger = lastMobileTrigger;
+      lastMobileTrigger = null;
+      if (restoreFocus && mobileLayout.matches && trigger instanceof HTMLElement) {
+        trigger.focus({ preventScroll: true });
+      }
+    }
+
+    function openMobilePanelByName(name) {
+      if (!mobileLayout.matches) return;
+      if (activeMobilePanel === name) { closeMobilePanels(); return; }
+      if (activeMobilePanel) closeMobilePanels(false);
+      const trigger = mobileNavButtons.find((btn) => btn.dataset.mobilePanel === name) || document.activeElement;
+      lastMobileTrigger = trigger instanceof HTMLElement ? trigger : null;
+      const isLeft = name === 'elements' || name === 'saved';
+      const panel = isLeft ? leftPanel : rightPanel;
+      clearMobilePanel(leftPanel);
+      clearMobilePanel(rightPanel);
+      panel.classList.add('open');
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-modal', 'true');
+      panel.setAttribute('aria-labelledby', isLeft ? 'mobile-sheet-title' : 'mobile-right-title');
+      mobileBackdrop.classList.add('show');
+      setMobileBackgroundInert(true);
+      activeMobilePanel = name;
+      mobileNavButtons.forEach((btn) => btn.setAttribute('aria-expanded', btn.dataset.mobilePanel === name ? 'true' : 'false'));
+
+      if (isLeft) {
+        $('mobile-sheet-title').textContent = name === 'saved' ? 'Saved labels' : 'Elements & labels';
+        if (name === 'saved') {
+          requestAnimationFrame(() => {
+            const section = $('section-saved');
+            if (section) {
+              const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+              section.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+            }
+          });
+        } else {
+          panel.scrollTop = 0;
+        }
+      } else {
+        const tab = document.querySelector(`.tab[data-tab="${name}"]`);
+        if (tab) selectTab(tab);
+        $('mobile-right-title').textContent = mobileRightTitles[name] || 'Edit label';
+      }
+      const focusPanel = () => {
+        if (panel.classList.contains('open') && !panel.contains(document.activeElement)) {
+          panel.focus({ preventScroll: true });
+        }
+      };
+      focusPanel();
+      requestAnimationFrame(focusPanel);
+      setTimeout(focusPanel, 60);
+    }
+
     window.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && activeMobilePanel) {
+        ev.preventDefault();
+        closeMobilePanels();
+        return;
+      }
       const t = ev.target;
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
@@ -1917,6 +2061,14 @@
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('lostpointercapture', (ev) => {
+      const drag = state.activeDrag;
+      if (!drag || (drag.pointerId != null && ev.pointerId !== drag.pointerId)) return;
+      state.activeDrag = null;
+      state.before = null;
+      canvas.classList.remove('dragging');
+      canvas.style.cursor = '';
+    });
 
     canvas.addEventListener('dragover', (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; });
     canvas.addEventListener('drop', (ev) => {
@@ -1937,6 +2089,7 @@
       const btn = ev.target.closest('[data-add]');
       if (!btn) return;
       addElement(btn.dataset.add);
+      if (mobileLayout.matches) closeMobilePanels();
     });
     $('palette').addEventListener('dragstart', (ev) => {
       const btn = ev.target.closest('[data-add]');
@@ -1990,7 +2143,11 @@
       const pr = ev.target.closest('[data-label-print]');
       if (pr) { quickPrintLabel(Number(pr.dataset.labelPrint)); return; }
       const open = ev.target.closest('[data-label-open]');
-      if (open) { loadLabel(Number(open.dataset.labelOpen)); return; }
+      if (open) {
+        const id = Number(open.dataset.labelOpen);
+        loadLabel(id).then((ok) => { if (ok && mobileLayout.matches) closeMobilePanels(); });
+        return;
+      }
     });
 
     $('layer-list').addEventListener('click', (ev) => {
@@ -2046,7 +2203,16 @@
       document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + state.tab));
       if (state.tab === 'printer') refreshStatus();
       if (state.tab === 'queue') refreshJobs();
+      if (mobileLayout.matches && activeMobilePanel && activeMobilePanel !== 'elements' && activeMobilePanel !== 'saved') {
+        activeMobilePanel = state.tab;
+        mobileNavButtons.forEach((btn) => btn.setAttribute('aria-expanded', btn.dataset.mobilePanel === state.tab ? 'true' : 'false'));
+        $('mobile-right-title').textContent = mobileRightTitles[state.tab] || 'Edit label';
+        panelRightTitleSync();
+      }
     };
+    function panelRightTitleSync() {
+      rightPanel.setAttribute('aria-labelledby', 'mobile-right-title');
+    }
     const tabButtons = Array.from(document.querySelectorAll('.tab'));
     tabButtons.forEach((tab, i) => {
       tab.addEventListener('click', () => selectTab(tab));
@@ -2059,7 +2225,38 @@
         if (next >= 0) { ev.preventDefault(); tabButtons[next].focus(); selectTab(tabButtons[next]); }
       });
     });
+    mobileNavButtons.forEach((btn) => {
+      btn.addEventListener('click', () => openMobilePanelByName(btn.dataset.mobilePanel));
+    });
+    mobileBackdrop.addEventListener('click', () => closeMobilePanels());
+    document.querySelectorAll('[data-mobile-close]').forEach((btn) => btn.addEventListener('click', () => closeMobilePanels()));
+    if (mobileLayout.addEventListener) {
+      mobileLayout.addEventListener('change', (ev) => {
+        if (!ev.matches) closeMobilePanels(false);
+        updateResponsiveCopy();
+        applyZoom();
+      });
+    }
+    window.addEventListener('resize', () => {
+      updateKeyboardInset();
+      updateResponsiveCopy();
+      applyZoom();
+    });
+    const visualViewport = window.visualViewport;
+    function updateKeyboardInset() {
+      const inset = visualViewport
+        ? Math.max(0, window.innerHeight - visualViewport.height - visualViewport.offsetTop)
+        : 0;
+      document.documentElement.style.setProperty('--kb-inset', `${Math.round(inset)}px`);
+    }
+    if (visualViewport) {
+      visualViewport.addEventListener('resize', updateKeyboardInset);
+      visualViewport.addEventListener('scroll', updateKeyboardInset);
+    }
+    updateKeyboardInset();
+
     $('printer-pill').addEventListener('click', () => {
+      if (mobileLayout.matches) { openMobilePanelByName('printer'); return; }
       const tab = document.querySelector('.tab[data-tab="printer"]');
       if (tab) selectTab(tab);
     });
@@ -2111,6 +2308,7 @@
       toast('Could not load server config: ' + err.message, 'error');
     }
     populatePresets();
+    updateResponsiveCopy();
     bindEvents();
     applyDesignReplacement(blankDesign());
     await Promise.allSettled([loadLabels(), refreshStatus(), refreshJobs()]);
