@@ -17,10 +17,11 @@
         { name: 'Address 89 x 28 mm', width_mm: 28, length_mm: 89 },
         { name: 'Multi-purpose 56 x 32 mm', width_mm: 56, length_mm: 32 },
         { name: 'Return address 47 x 12 mm', width_mm: 12, length_mm: 47 },
+        { name: 'Shipping 5XL 102 x 152 mm', width_mm: 102, length_mm: 152 },
       ],
       dpi: 300,
       min_width_mm: 5,
-      max_width_mm: 56,
+      max_width_mm: 105,
       min_length_mm: 10,
       max_length_mm: 200,
     },
@@ -40,6 +41,10 @@
     qrCache: new Map(),
     imageCache: new Map(),
     dirty: false,
+    savedSnapshot: JSON.stringify(blankDesign()),
+    zoom: 'fit',
+    serverError: '',
+    printerErrorShown: false,
     lastJobsSignature: '',
     lastPrinterSignature: '',
     toastTimer: 0,
@@ -223,6 +228,7 @@
       e.bold = e.bold !== false;
       e.italic = !!e.italic;
       e.align = e.align || 'left';
+      e.wrapWidth = Number.isFinite(Number(e.wrapWidth)) ? Math.max(0, Number(e.wrapWidth)) : 0;
       e.x = Number(e.x) || 0;
       e.y = Number(e.y) || 0;
     } else if (e.type === 'line') {
@@ -239,7 +245,7 @@
     } else if (e.type === 'image') {
       e.x = Number(e.x) || 0; e.y = Number(e.y) || 0;
       e.w = Number(e.w) || 180; e.h = Number(e.h) || 120;
-      e.data = typeof e.data === 'string' && /^data:image\//i.test(e.data) ? e.data : '';
+      e.data = typeof e.data === 'string' && isSafeImageDataUrl(e.data) ? e.data : '';
       e.name = typeof e.name === 'string' && e.name ? e.name : 'Image';
     } else {
       e.x = Number(e.x) || 0; e.y = Number(e.y) || 0;
@@ -255,12 +261,20 @@
     return JSON.stringify(state.design);
   }
 
+  function trimHistory(stack) {
+    while (stack.length > 40) stack.shift();
+    let total = 0;
+    for (const s of stack) total += s.length;
+    while (stack.length > 1 && total > 8_000_000) {
+      total -= stack.shift().length;
+    }
+  }
+
   function pushUndo(before) {
     if (!before || before === snapshotDesign()) return;
     state.undo.push(before);
-    if (state.undo.length > 80) state.undo.shift();
+    trimHistory(state.undo);
     state.redo = [];
-    state.dirty = true;
     updateToolbar();
     updateDirtyIndicator();
   }
@@ -279,6 +293,7 @@
 
   function applyDesignReplacement(design) {
     state.design = sanitizeDesign(design);
+    state.savedSnapshot = snapshotDesign();
     state.selectedId = null;
     state.activeDrag = null;
     state.fieldBefore = null;
@@ -289,6 +304,7 @@
     renderLayers();
     updateToolbar();
     updateDirtyIndicator();
+    applyZoom();
   }
 
   function selectedElement() {
@@ -301,34 +317,64 @@
     return String(value || '').replace(/([\\;,":])/g, '\\$1');
   }
 
+  function vcardEscape(value) {
+    return String(value || '')
+      .replace(/\\/g, '\\\\')
+      .replace(/;/g, '\\;')
+      .replace(/,/g, '\\,')
+      .replace(/\r?\n/g, '\\n');
+  }
+
   function qrPayload(el) {
     const f = el.fields || {};
     switch (el.qrType || 'text') {
       case 'wifi': {
         const sec = f.security || 'WPA';
-        let out = `WIFI:S:${qrEscape(f.ssid)};T:${sec};`;
-        if (f.password) out += `P:${qrEscape(f.password)};`;
+        const rawSsid = String(f.ssid || '');
+        const needsQuote = /^\s|\s$/.test(rawSsid);
+        const ssid = needsQuote
+          ? '"' + rawSsid.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'
+          : qrEscape(rawSsid);
+        let out = `WIFI:S:${ssid};T:${sec};`;
+        if (sec !== 'nopass' && f.password) out += `P:${qrEscape(f.password)};`;
         if (f.hidden) out += 'H:true;';
         return out + ';';
       }
       case 'contact': {
         const lines = ['BEGIN:VCARD', 'VERSION:3.0'];
-        if (f.name) lines.push(`FN:${f.name}`);
-        if (f.org) lines.push(`ORG:${f.org}`);
-        if (f.title) lines.push(`TITLE:${f.title}`);
-        if (f.phone) lines.push(`TEL;TYPE=CELL:${f.phone}`);
-        if (f.email) lines.push(`EMAIL:${f.email}`);
+        if (f.name) {
+          lines.push(`N:;${vcardEscape(f.name)};;;`);
+          lines.push(`FN:${vcardEscape(f.name)}`);
+        }
+        if (f.org) lines.push(`ORG:${vcardEscape(f.org)}`);
+        if (f.title) lines.push(`TITLE:${vcardEscape(f.title)}`);
+        if (f.phone) lines.push(`TEL;TYPE=CELL:${vcardEscape(f.phone)}`);
+        if (f.email) lines.push(`EMAIL:${vcardEscape(f.email)}`);
         lines.push('END:VCARD');
         return lines.join('\n');
       }
       case 'email': {
-        const to = encodeURIComponent(f.to || '');
-        const subject = encodeURIComponent(f.subject || '');
-        const body = encodeURIComponent(f.body || '');
-        return `mailto:${to}?subject=${subject}&body=${body}`;
+        const address = encodeURI(String(f.to || '').trim());
+        const params = [];
+        if (f.subject) params.push('subject=' + encodeURIComponent(f.subject));
+        if (f.body) params.push('body=' + encodeURIComponent(f.body));
+        return `mailto:${address}${params.length ? '?' + params.join('&') : ''}`;
       }
       default:
         return el.data || '';
+    }
+  }
+
+  function isSafeImageDataUrl(src) {
+    return typeof src === 'string' && /^data:image\/(png|jpe?g|webp|gif);base64,/i.test(src);
+  }
+
+  function qrMinSize(el) {
+    try {
+      const enc = window.QRCodeGen.encode(qrPayload(el), el.ecl || 'M');
+      return enc.size + 8;
+    } catch {
+      return 29;
     }
   }
 
@@ -410,7 +456,7 @@
 
   function waitForImage(src, timeoutMs = 5000) {
     return new Promise((resolve, reject) => {
-      if (!src || !/^data:image\//i.test(src)) {
+      if (!isSafeImageDataUrl(src)) {
         reject(new Error('Image is missing or not an embedded image'));
         return;
       }
@@ -460,6 +506,13 @@
         } catch (err) {
           throw new Error(`Image "${el.name || 'Image'}" failed to load: ${err.message}`);
         }
+      } else if (el.type === 'text') {
+        const dims = designDims(design);
+        const b = elementBounds(el);
+        if (b.x < 0 || b.y < 0 || b.x + b.w > dims.w + 0.5 || b.y + b.h > dims.h + 0.5) {
+          const snippet = String(el.text || 'Text').split('\n')[0].slice(0, 24);
+          throw new Error(`Text "${snippet}" extends outside the label — enable Wrap width or reduce the font size`);
+        }
       }
     }
   }
@@ -495,7 +548,27 @@
     const c = _metricCtx || ctx;
     c.save();
     c.font = fontString(el);
-    const lines = String(el.text || '').split('\n');
+    const rawLines = String(el.text || '').split('\n');
+    const wrap = Number(el.wrapWidth) > 0 ? Number(el.wrapWidth) : 0;
+    const lines = [];
+    for (const raw of rawLines) {
+      if (wrap <= 0 || c.measureText(raw).width <= wrap) {
+        lines.push(raw);
+      } else {
+        const words = raw.split(/\s+/);
+        let line = '';
+        for (const word of words) {
+          const candidate = line ? line + ' ' + word : word;
+          if (line && c.measureText(candidate).width > wrap) {
+            lines.push(line);
+            line = word;
+          } else {
+            line = candidate;
+          }
+        }
+        if (line) lines.push(line);
+      }
+    }
     let maxW = 1;
     const widths = [];
     for (const line of lines) {
@@ -614,7 +687,10 @@
     c.strokeRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6);
     c.setLineDash([]);
     const size = 11;
-    for (const [, hx, hy] of handlePoints(b)) {
+    const points = el.type === 'line'
+      ? [['start', el.x1, el.y1], ['end', el.x2, el.y2]]
+      : handlePoints(b);
+    for (const [, hx, hy] of points) {
       c.fillStyle = '#fff';
       c.fillRect(hx - size / 2, hy - size / 2, size, size);
       c.strokeStyle = '#4f46e5';
@@ -665,7 +741,20 @@
     $('canvas-dims').textContent = `${state.design.length_mm} × ${state.design.width_mm} mm · ${dims.w} × ${dims.h} px`;
     $('size-px-hint').textContent = `${mmToPx(state.design.width_mm)} dots across head × ${mmToPx(state.design.length_mm)} feed lines at 300 DPI`;
     updateSizeInputs();
+    applyZoom();
     drawEditor();
+  }
+
+  function applyZoom() {
+    if (state.zoom === 'fit') {
+      canvas.style.width = '';
+      canvas.style.maxWidth = '100%';
+    } else {
+      const pct = Number(state.zoom) || 100;
+      canvas.style.maxWidth = 'none';
+      canvas.style.width = `${Math.round(canvas.width * pct / 100)}px`;
+    }
+    canvas.style.height = 'auto';
   }
 
   // ---- Element creation and editing ----------------------------------------
@@ -784,10 +873,16 @@
   function hitHandle(sel, x, y) {
     const b = elementBounds(sel);
     const tol = 11 * (canvas.width / Math.max(1, canvas.getBoundingClientRect().width));
-    for (const [name, hx, hy] of handlePoints(b)) {
-      if (Math.abs(x - hx) <= tol && Math.abs(y - hy) <= tol) return name;
+    const points = sel.type === 'line'
+      ? [['start', sel.x1, sel.y1], ['end', sel.x2, sel.y2]]
+      : handlePoints(b);
+    let best = null;
+    let bestDist = Infinity;
+    for (const [name, hx, hy] of points) {
+      const d = Math.hypot(x - hx, y - hy);
+      if (d <= tol && d < bestDist) { best = name; bestDist = d; }
     }
-    return null;
+    return best;
   }
 
   function pointInElement(el, x, y) {
@@ -900,18 +995,25 @@
       el.x = x;
       el.y = y;
     } else if (o.type === 'line') {
-      const sx = b.w > 1 ? w / b.w : 1;
-      const sy = b.h > 1 ? hh / b.h : 1;
-      el.x1 = Math.round(x + (o.x1 - b.x) * sx);
-      el.x2 = Math.round(x + (o.x2 - b.x) * sx);
-      el.y1 = Math.round(y + (o.y1 - b.y) * sy);
-      el.y2 = Math.round(y + (o.y2 - b.y) * sy);
+      if (h === 'start') { el.x1 = Math.round(p.x); el.y1 = Math.round(p.y); }
+      else if (h === 'end') { el.x2 = Math.round(p.x); el.y2 = Math.round(p.y); }
+      else {
+        const sx = b.w > 1 ? w / b.w : 1;
+        const sy = b.h > 1 ? hh / b.h : 1;
+        el.x1 = Math.round(x + (o.x1 - b.x) * sx);
+        el.x2 = Math.round(x + (o.x2 - b.x) * sx);
+        el.y1 = Math.round(y + (o.y1 - b.y) * sy);
+        el.y2 = Math.round(y + (o.y2 - b.y) * sy);
+      }
     } else if (o.type === 'qr') {
-      const side = Math.max(minSize, Math.max(w, hh));
+      const horiz = h.includes('w') || h.includes('e');
+      const vert = h.includes('n') || h.includes('s');
+      let side = horiz && vert ? Math.max(w, hh) : (horiz ? w : hh);
+      side = Math.max(minSize, qrMinSize(o), side);
       el.w = side;
       el.h = side;
-      el.x = x;
-      el.y = y;
+      el.x = horiz ? (h.includes('w') ? b.x + b.w - side : b.x) : b.x;
+      el.y = vert ? (h.includes('n') ? b.y + b.h - side : b.y) : b.y;
     } else {
       el.x = x;
       el.y = y;
@@ -922,7 +1024,19 @@
 
   function onPointerMove(ev) {
     const drag = state.activeDrag;
-    if (!drag) return;
+    if (!drag) {
+      const sel = selectedElement();
+      if (sel) {
+        const p = eventPoint(ev);
+        const h = hitHandle(sel, p.x, p.y);
+        const cursors = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', start: 'crosshair', end: 'crosshair' };
+        canvas.style.cursor = h ? cursors[h] : (hitElement(p.x, p.y) ? 'grab' : 'default');
+      } else {
+        const p = eventPoint(ev);
+        canvas.style.cursor = hitElement(p.x, p.y) ? 'grab' : 'default';
+      }
+      return;
+    }
     const p = eventPoint(ev);
     const el = state.design.elements.find((e) => e.id === drag.orig.id);
     if (!el) return;
@@ -930,8 +1044,12 @@
       const dx = p.x - drag.startX;
       const dy = p.y - drag.startY;
       if (el.type === 'line') {
-        el.x1 = Math.round(drag.orig.x1 + dx); el.x2 = Math.round(drag.orig.x2 + dx);
-        el.y1 = Math.round(drag.orig.y1 + dy); el.y2 = Math.round(drag.orig.y2 + dy);
+        const b = elementBounds(drag.orig);
+        const pos = clampBounds(b.x + dx, b.y + dy, b.w, b.h);
+        const mdx = Math.round(pos.x - b.x);
+        const mdy = Math.round(pos.y - b.y);
+        el.x1 = Math.round(drag.orig.x1 + mdx); el.x2 = Math.round(drag.orig.x2 + mdx);
+        el.y1 = Math.round(drag.orig.y1 + mdy); el.y2 = Math.round(drag.orig.y2 + mdy);
       } else {
         const b = elementBounds(drag.orig);
         const pos = clampBounds(drag.orig.x + dx, drag.orig.y + dy, b.w, b.h);
@@ -991,6 +1109,7 @@
       ]));
       nodes.push(grid('field-grid two', [
         fieldComponent('Y', 'y', el.y, { step: 1 }),
+        fieldComponent('Wrap width', 'wrapWidth', el.wrapWidth || 0, { min: 0, max: 5000, step: 1 }),
         h('div', { style: { display: 'flex', gap: '14px', alignItems: 'center', paddingTop: '16px' } }, [
           fieldComponent('Bold', 'bold', el.bold, { type: 'checkbox' }),
           fieldComponent('Italic', 'italic', el.italic, { type: 'checkbox' }),
@@ -1016,6 +1135,7 @@
         nodes.push(fieldComponent('SSID', 'fields.ssid', f.ssid || '', { type: 'text' }));
         nodes.push(fieldComponent('Password', 'fields.password', f.password || '', { type: 'password' }));
         nodes.push(fieldComponent('Security', 'fields.security', f.security || 'WPA', { type: 'select', options: [['WPA', 'WPA/WPA2'], ['WEP', 'WEP'], ['nopass', 'None']] }));
+        nodes.push(button('Show password', { class: 'btn btn-subtle full-width', 'data-action': 'toggle-password' }));
         nodes.push(fieldComponent('Hidden network', 'fields.hidden', !!f.hidden, { type: 'checkbox' }));
       } else if (el.qrType === 'contact') {
         nodes.push(fieldComponent('Name', 'fields.name', f.name || '', { type: 'text' }));
@@ -1128,7 +1248,14 @@
     panel.querySelectorAll('[data-action]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const action = btn.dataset.action;
-        if (action === 'replace-image') {
+        if (action === 'toggle-password') {
+          const input = panel.querySelector('[data-prop="fields.password"]');
+          if (input) {
+            const reveal = input.type === 'password';
+            input.type = reveal ? 'text' : 'password';
+            btn.textContent = reveal ? 'Hide password' : 'Show password';
+          }
+        } else if (action === 'replace-image') {
           openImagePicker(el.id);
         } else if (action === 'line-h' || action === 'line-v') {
           const before = snapshotDesign();
@@ -1152,13 +1279,13 @@
       el.fields[key] = value;
       return;
     }
-    const intProps = ['x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'fontSize', 'strokeWidth', 'radius'];
+    const intProps = ['x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'fontSize', 'strokeWidth', 'radius', 'wrapWidth'];
     if (intProps.includes(prop)) {
       value = Math.round(Number(value));
       if (!Number.isFinite(value)) value = 0;
     }
     if (prop === 'w' && el.type === 'qr') {
-      el.w = clamp(value || 20, 20, 1200);
+      el.w = clamp(value || 20, qrMinSize(el), 1200);
       el.h = el.w;
       return;
     }
@@ -1166,13 +1293,18 @@
     if (prop === 'strokeWidth') value = clamp(value || 0, 0, 100);
     if (prop === 'radius') value = clamp(value || 0, 0, 500);
     if (prop === 'w' || prop === 'h') value = Math.max(4, value);
+    if (prop === 'wrapWidth') value = Math.max(0, value);
     el[prop] = value;
+    if (el.type === 'qr') {
+      const min = qrMinSize(el);
+      if (el.w < min || el.h < min) { el.w = min; el.h = min; }
+    }
   }
 
   function updateLayerListNames() {
     const el = selectedElement();
     if (!el) return;
-    const row = document.querySelector(`.layer-row[data-id="${el.id}"] .layer-name`);
+    const row = document.querySelector(`.layer-row[data-id="${window.CSS && CSS.escape ? CSS.escape(el.id) : el.id}"] .layer-name`);
     if (row) row.textContent = layerLabel(el);
   }
 
@@ -1201,8 +1333,8 @@
       h('button', { class: 'layer-name', type: 'button', 'data-layer-select': e.id }, layerLabel(e)),
       h('span', { class: 'layer-kind' }, e.type),
       h('span', { class: 'layer-btns' }, [
-        button('↑', { title: 'Move up', 'data-layer-move': e.id, 'data-dir': '1', disabled: i === state.design.elements.length - 1 }),
-        button('↓', { title: 'Move down', 'data-layer-move': e.id, 'data-dir': '-1', disabled: i === 0 }),
+        button('↑', { title: 'Move up', 'aria-label': 'Move layer up', 'data-layer-move': e.id, 'data-dir': '1', disabled: i === state.design.elements.length - 1 }),
+        button('↓', { title: 'Move down', 'aria-label': 'Move layer down', 'data-layer-move': e.id, 'data-dir': '-1', disabled: i === 0 }),
       ]),
     ])));
   }
@@ -1210,8 +1342,10 @@
   // ---- Library persistence --------------------------------------------------
 
   function updateDirtyIndicator() {
+    state.dirty = snapshotDesign() !== state.savedSnapshot;
     const chip = $('canvas-dims');
     chip.classList.toggle('dirty', state.dirty);
+    chip.title = state.dirty ? 'Unsaved changes' : 'Saved';
   }
 
   function updateToolbar() {
@@ -1224,11 +1358,13 @@
   async function loadLabels() {
     try {
       state.labels = await api('GET', '/api/labels');
+      renderLabels();
+      return true;
     } catch (err) {
-      state.labels = [];
       toast(err.message, 'error');
+      renderLabels();
+      return false;
     }
-    renderLabels();
   }
 
   function renderLabels() {
@@ -1246,8 +1382,8 @@
         h('span', { class: 'label-meta' }, `${fmtNumber(l.length_mm)} × ${fmtNumber(l.width_mm)} mm · ${fmtTime(l.updated_ms)}`),
       ]),
       h('span', { class: 'label-actions' }, [
-        button('🖨', { title: 'Print this saved label', 'data-label-print': l.id }),
-        button('✕', { title: 'Delete saved label', class: 'danger', 'data-label-delete': l.id }),
+        button('🖨', { title: 'Print this saved label', 'aria-label': 'Print saved label', 'data-label-print': l.id }),
+        button('✕', { title: 'Delete saved label', 'aria-label': 'Delete saved label', class: 'danger', 'data-label-delete': l.id }),
       ]),
     ])));
   }
@@ -1267,16 +1403,26 @@
     const body = JSON.stringify(state.design);
     try {
       let meta;
-      if (state.labelId == null) {
-        meta = await api('POST', '/api/labels', body);
-        state.labelId = meta.id;
-      } else {
-        meta = await api('PUT', `/api/labels/${state.labelId}`, body);
+      try {
+        if (state.labelId == null) {
+          meta = await api('POST', '/api/labels', body);
+          state.labelId = meta.id;
+        } else {
+          meta = await api('PUT', `/api/labels/${state.labelId}`, body);
+        }
+      } catch (putErr) {
+        if (state.labelId != null && /not found/i.test(putErr.message)) {
+          meta = await api('POST', '/api/labels', body);
+          state.labelId = meta.id;
+          toast('Saved as a new label (the old one no longer exists)', 'success');
+        } else {
+          throw putErr;
+        }
       }
-      state.dirty = false;
+      state.savedSnapshot = snapshotDesign();
       updateDirtyIndicator();
-      await loadLabels();
-      toast('Label saved', 'success');
+      const refreshed = await loadLabels();
+      if (refreshed) toast('Label saved', 'success');
     } catch (err) {
       toast('Save failed: ' + err.message, 'error');
     } finally {
@@ -1331,10 +1477,14 @@
     if (state.busy.quick === id) return;
     state.busy.quick = id;
     try {
+      const copies = clamp(parseInt($('copies').value, 10) || 1, 1, 50);
       const raw = await api('GET', `/api/labels/${id}`);
       const design = sanitizeDesign(typeof raw === 'string' ? JSON.parse(raw) : raw);
       const b64 = await exportPngBase64(design);
-      await submitPrint(design.name || 'Saved label', id, 1, design, b64);
+      if (state.printer && (!state.printer.connected || !state.printer.responsive)) {
+        toast('Printer is offline — job will wait in the queue');
+      }
+      await submitPrint(design.name || 'Saved label', id, copies, design, b64);
     } catch (err) {
       toast('Print failed: ' + err.message, 'error');
     } finally {
@@ -1392,16 +1542,19 @@
 
   // ---- Queue and printer dashboard -----------------------------------------
 
-  async function refreshJobs() {
+  async function refreshJobs(showError = false) {
     try {
       state.jobs = await api('GET', '/api/jobs');
-    } catch {
-      return;
+    } catch (err) {
+      if (showError) toast(err.message, 'error');
+      return false;
     }
     const sig = JSON.stringify(state.jobs);
-    if (sig === state.lastJobsSignature) return;
-    state.lastJobsSignature = sig;
-    renderJobs();
+    if (sig !== state.lastJobsSignature) {
+      state.lastJobsSignature = sig;
+      renderJobs();
+    }
+    return true;
   }
 
   function renderJobs() {
@@ -1422,9 +1575,10 @@
       if (st === 'printed' || st === 'failed' || st === 'canceled') actions.push(button('Reprint', { class: 'job-btn', 'data-job-action': 'reprint', 'data-job-id': j.id }));
       if (st !== 'printing') actions.push(button('Delete', { class: 'job-btn danger', 'data-job-action': 'delete', 'data-job-id': j.id }));
       const thumbImg = h('img', { alt: '', loading: 'lazy', src: `/api/jobs/${j.id}/preview.png?t=${j.updated_ms || 0}` });
-      thumbImg.addEventListener('error', () => { thumbImg.style.display = 'none'; }, { once: true });
+      const thumbWrap = h('div', { class: 'job-thumb' }, [thumbImg]);
+      thumbImg.addEventListener('error', () => { thumbImg.remove(); thumbWrap.textContent = '—'; }, { once: true });
       return h('div', { class: 'job-card' }, [
-        h('div', { class: 'job-thumb' }, [thumbImg]),
+        thumbWrap,
         h('div', { class: 'job-main' }, [
           h('div', { class: 'job-top' }, [
             h('span', { class: 'job-name' }, `#${j.id} ${j.name || 'Label'}`),
@@ -1433,7 +1587,7 @@
           h('div', { class: 'job-meta' }, [
             h('span', {}, `${fmtNumber(j.length_mm)} × ${fmtNumber(j.width_mm)} mm`),
             h('span', {}, (j.copies_done > 0 && j.copies_done < j.copies) ? `${j.copies_done}/${j.copies} copies printed` : `${j.copies} ${j.copies === 1 ? 'copy' : 'copies'}`),
-            h('span', {}, fmtTime(j.created_ms)),
+            h('span', { dataset: { created: String(j.created_ms || 0) } }, fmtTime(j.created_ms)),
           ]),
           j.error ? h('div', { class: 'job-error' }, j.error) : null,
           h('div', { class: 'job-actions' }, actions),
@@ -1442,16 +1596,24 @@
     }));
   }
 
-  async function refreshStatus() {
+  async function refreshStatus(showError = false) {
     try {
       state.printer = await api('GET', '/api/printer/status');
-    } catch {
-      return;
+      state.serverError = '';
+    } catch (err) {
+      state.serverError = err.message;
+      if (showError) toast(err.message, 'error');
+      const pill = $('printer-pill');
+      pill.className = 'printer-pill offline';
+      $('printer-pill-text').textContent = 'Server unreachable';
+      return false;
     }
     const sig = JSON.stringify({ ...state.printer, last_checked_ms: 0 });
-    if (sig === state.lastPrinterSignature) return;
-    state.lastPrinterSignature = sig;
-    renderPrinter();
+    if (sig !== state.lastPrinterSignature) {
+      state.lastPrinterSignature = sig;
+      renderPrinter();
+    }
+    return true;
   }
 
   function printerClass(p) {
@@ -1482,8 +1644,9 @@
     const cls = printerClass(p);
     pill.className = 'printer-pill ' + cls;
     let pillText = printerLabel(p);
-    if (p && p.cached) pillText += ' (cached)';
+    if (p && p.cached) pillText = `Offline · last seen ${fmtTime(p.last_checked_ms)}`;
     $('printer-pill-text').textContent = pillText;
+    if (p && p.product) $('brand-subtitle').textContent = p.product;
 
     const detail = $('printer-detail');
     if (!p) {
@@ -1491,15 +1654,16 @@
       return;
     }
     const statusClass = cls === 'online' ? 'status-printed' : cls === 'standby' ? 'status-printing' : 'status-failed';
+    const telemetry = p.responsive || p.cached;
     const stats = [
       ['Product', p.product || '—'],
-      ['State', p.print_status_text || '—'],
-      ['Media SKU', p.sku || '—'],
-      ['Labels left', p.label_count != null ? String(p.label_count) : '—'],
-      ['Head', `${p.head_dots || 672} dots`],
-      ['Density', p.density != null ? `${p.density}%` : '—'],
-      ['Bay status', p.bay_status != null ? String(p.bay_status) : '—'],
-      ['Head voltage', p.head_voltage != null ? String(p.head_voltage) : '—'],
+      ['State', telemetry ? (p.print_status_text || '—') : 'not answering'],
+      ['Media SKU', telemetry ? (p.sku || '—') : '—'],
+      ['Labels left', telemetry && p.label_count != null ? String(p.label_count) : '—'],
+      ['Head', telemetry ? `${p.head_dots || 672} dots` : '—'],
+      ['Density', telemetry && p.density != null ? `${p.density}%` : '—'],
+      ['Bay status', telemetry && p.bay_status != null ? String(p.bay_status) : '—'],
+      ['Head voltage', telemetry && p.head_voltage != null ? String(p.head_voltage) : '—'],
     ];
     const card = h('div', { class: 'printer-card' }, [
       h('div', { class: 'printer-card-head' }, [
@@ -1537,6 +1701,7 @@
         const job = await api('POST', `/api/jobs/${id}/reprint`);
         toast(`Reprint queued as job #${job.id}`, 'success');
       } else if (action === 'delete') {
+        if (!window.confirm(`Delete job #${id} from history?`)) { state.busy.job = ''; return; }
         await api('DELETE', `/api/jobs/${id}`);
         toast(`Job #${id} deleted`);
       }
@@ -1568,7 +1733,7 @@
       const img = new Image();
       img.onload = () => {
         // Downscale large images to keep designs and uploads small.
-        const maxDim = 1400;
+        const maxDim = 1200;
         let w = img.naturalWidth;
         let h = img.naturalHeight;
         if (w > maxDim || h > maxDim) {
@@ -1579,8 +1744,10 @@
         const off = document.createElement('canvas');
         off.width = w; off.height = h;
         const c = off.getContext('2d');
+        const useJpeg = w * h > 250000;
+        if (useJpeg) { c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); }
         c.drawImage(img, 0, 0, w, h);
-        const data = off.toDataURL('image/png');
+        const data = off.toDataURL(useJpeg ? 'image/jpeg' : 'image/png', 0.86);
         if (targetId) {
           const el = state.design.elements.find((e) => e.id === targetId);
           if (el) {
@@ -1683,7 +1850,13 @@
     syncSizeControls();
     drawEditor();
     updateDirtyIndicator();
-    if (!silent) toast(`Label size set to ${fmtNumber(l)} × ${fmtNumber(w)} mm`);
+    const dims = designDims(state.design);
+    let outside = 0;
+    for (const el of state.design.elements) {
+      const b = elementBounds(el);
+      if (b.x < 0 || b.y < 0 || b.x + b.w > dims.w + 0.5 || b.y + b.h > dims.h + 0.5) outside += 1;
+    }
+    if (!silent) toast(`Label size set to ${fmtNumber(l)} × ${fmtNumber(w)} mm${outside ? ` · ${outside} element(s) extend outside the label` : ''}`);
     return true;
   }
 
@@ -1779,13 +1952,22 @@
     $('btn-new').addEventListener('click', newLabel);
     $('btn-save').addEventListener('click', saveLabel);
     $('btn-print').addEventListener('click', printCurrent);
-    $('btn-refresh-labels').addEventListener('click', () => loadLabels().then(() => toast('Saved labels refreshed')));
-    $('btn-refresh-jobs').addEventListener('click', () => refreshJobs().then(() => toast('Queue refreshed')));
-    $('btn-refresh-printer').addEventListener('click', () => refreshStatus().then(() => toast('Printer status refreshed')));
+    $('btn-refresh-labels').addEventListener('click', () => loadLabels().then((ok) => { if (ok) toast('Saved labels refreshed'); }));
+    $('btn-refresh-jobs').addEventListener('click', () => refreshJobs(true).then((ok) => { if (ok) toast('Queue refreshed'); }));
+    $('btn-refresh-printer').addEventListener('click', () => refreshStatus(true).then((ok) => { if (ok) toast('Printer status refreshed'); }));
     $('btn-apply-size').addEventListener('click', () => setSize($('label-width').value, $('label-length').value));
+    for (const id of ['label-width', 'label-length']) {
+      $(id).addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); setSize($('label-width').value, $('label-length').value); }
+      });
+    }
     $('size-preset').addEventListener('change', (ev) => {
       const value = ev.target.value;
-      if (value === 'custom') return;
+      if (value === 'custom') {
+        toast('Enter custom width/length below, then click Apply size');
+        $('label-width').focus();
+        return;
+      }
       const p = state.config.presets[Number(value)];
       if (p) {
         $('label-width').value = fmtNumber(p.width_mm);
@@ -1823,6 +2005,18 @@
       if (btn) handleJobAction(btn.dataset.jobAction, Number(btn.dataset.jobId));
     });
 
+    $('btn-clear-jobs').addEventListener('click', async () => {
+      if (!window.confirm('Clear all finished/failed/canceled jobs from history?')) return;
+      try {
+        const res = await api('DELETE', '/api/jobs');
+        toast(`Cleared ${res && res.deleted != null ? res.deleted : 0} finished jobs`);
+        await refreshJobs();
+      } catch (err) { toast(err.message, 'error'); }
+    });
+    $('zoom-select').addEventListener('change', (ev) => {
+      state.zoom = ev.target.value;
+      applyZoom();
+    });
     $('image-input').addEventListener('change', (ev) => {
       const file = ev.target.files && ev.target.files[0];
       const target = state.imageTarget || { id: null, x: null, y: null };
@@ -1841,16 +2035,33 @@
       }
     });
 
-    document.querySelectorAll('.tab').forEach((tab) => {
-      tab.addEventListener('click', () => {
-        state.tab = tab.dataset.tab;
-        document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
-        document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + state.tab));
+    const selectTab = (tab) => {
+      state.tab = tab.dataset.tab;
+      document.querySelectorAll('.tab').forEach((t) => {
+        const active = t === tab;
+        t.classList.toggle('active', active);
+        t.setAttribute('aria-selected', active ? 'true' : 'false');
+        t.tabIndex = active ? 0 : -1;
+      });
+      document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + state.tab));
+      if (state.tab === 'printer') refreshStatus();
+      if (state.tab === 'queue') refreshJobs();
+    };
+    const tabButtons = Array.from(document.querySelectorAll('.tab'));
+    tabButtons.forEach((tab, i) => {
+      tab.addEventListener('click', () => selectTab(tab));
+      tab.addEventListener('keydown', (ev) => {
+        let next = -1;
+        if (ev.key === 'ArrowRight') next = (i + 1) % tabButtons.length;
+        else if (ev.key === 'ArrowLeft') next = (i - 1 + tabButtons.length) % tabButtons.length;
+        else if (ev.key === 'Home') next = 0;
+        else if (ev.key === 'End') next = tabButtons.length - 1;
+        if (next >= 0) { ev.preventDefault(); tabButtons[next].focus(); selectTab(tabButtons[next]); }
       });
     });
     $('printer-pill').addEventListener('click', () => {
       const tab = document.querySelector('.tab[data-tab="printer"]');
-      if (tab) tab.click();
+      if (tab) selectTab(tab);
     });
   }
 
@@ -1859,9 +2070,9 @@
     const current = snapshotDesign();
     const prev = state.undo.pop();
     state.redo.push(current);
+    trimHistory(state.redo);
     state.design = JSON.parse(prev);
     if (state.selectedId && !state.design.elements.some((e) => e.id === state.selectedId)) state.selectedId = null;
-    state.dirty = true;
     labelNameInput.value = state.design.name || 'Untitled Label';
     resizeCanvas();
     renderInspector();
@@ -1875,9 +2086,9 @@
     const current = snapshotDesign();
     const next = state.redo.pop();
     state.undo.push(current);
+    trimHistory(state.undo);
     state.design = JSON.parse(next);
     if (state.selectedId && !state.design.elements.some((e) => e.id === state.selectedId)) state.selectedId = null;
-    state.dirty = true;
     labelNameInput.value = state.design.name || 'Untitled Label';
     resizeCanvas();
     renderInspector();
@@ -1888,7 +2099,8 @@
 
   async function poll() {
     if (document.hidden) return;
-    await Promise.allSettled([refreshStatus(), refreshJobs()]);
+    await refreshJobs();
+    if (state.tab === 'printer' || state.tab === 'queue') await refreshStatus();
   }
 
   async function init() {
@@ -1903,7 +2115,14 @@
     applyDesignReplacement(blankDesign());
     await Promise.allSettled([loadLabels(), refreshStatus(), refreshJobs()]);
     poll();
-    setInterval(poll, 2000);
+    setInterval(poll, 5000);
+    setInterval(() => {
+      document.querySelectorAll('[data-created]').forEach((el) => {
+        const ms = Number(el.dataset.created) || 0;
+        el.textContent = fmtTime(ms);
+      });
+    }, 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
     toast('Ready — drag elements onto the label', 'success');
   }
 

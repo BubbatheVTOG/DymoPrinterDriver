@@ -11,9 +11,24 @@ pub const LABEL_LENGTH_DOTS: u64 = 1027
 @derive(Eq, Show)
 pub enum RasterError {
     Decode
+    NotPng
     Dimensions { got_w: u32, got_h: u32, want_w: u32, want_h: u32 }
     MediaTooWide { media_w: u64, head_dots: u64 }
     BadHead { head_dots: u64 }
+}
+
+pub fn is_png(bytes: [u8]) -> bool {
+    bytes.len >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G' && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A
+}
+
+pub fn RasterError.message(e: RasterError) -> str {
+    match e {
+        .Decode => "label image could not be decoded as a valid image",
+        .NotPng => "label image is not a PNG file",
+        .Dimensions { got_w, got_h, want_w, want_h } => "label image is ${got_w}x${got_h} px; expected ${want_w}x${want_h} px (length x width)",
+        .MediaTooWide { media_w, head_dots } => "label width ${media_w} dots exceeds the printer's ${head_dots}-dot print head",
+        .BadHead { head_dots } => "invalid print head size ${head_dots} dots (must be a positive multiple of 8)",
+    }
 }
 
 pub struct PrintRaster {
@@ -49,7 +64,10 @@ pub fn raster_from_png(
     if media_w > head_dots.to_u64() {
         fail RasterError.MediaTooWide { media_w, head_dots: head_dots.to_u64() }
     }
-    let img = try { image.decode(png, image.Caps.default())? } catch {
+    if !is_png(png) {
+        fail RasterError.NotPng
+    }
+    let img = try { image.decode(png, image.Caps { max_pixels: feed_len * media_w + 1024, max_chunks: image.DEFAULT_MAX_CHUNKS })? } catch {
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
             fail RasterError.Decode
         }

@@ -58,6 +58,7 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 ```sh
 blood check
 blood test
+node --test web/qr.test.mjs
 blood build -o dymo-server
 
 ./dymo-server
@@ -93,16 +94,21 @@ blood run dymo.main -- print "HELLO"
 
 - **Label designer** — 300 DPI canvas in the natural label orientation. Drag
   elements from the palette (or click to add): text, rectangle, ellipse, line,
-  image, QR code. Move by dragging; resize with 8 handles; duplicate, delete,
-  reorder layers, undo/redo (`Ctrl+Z`, `Ctrl+Shift+Z`/`Ctrl+Y`), arrow-key
-  nudge, `Ctrl+D` duplicate, `Ctrl+S` save. Drop image files directly onto the
-  canvas. Properties panel edits text/font/size/alignment, shape stroke/fill/
-  radius, geometry, and QR content.
+  image, QR code. Move by dragging; resize with 8 handles (line elements have
+  endpoint handles); duplicate, delete, reorder layers, undo/redo (`Ctrl+Z`,
+  `Ctrl+Shift+Z`/`Ctrl+Y`), arrow-key nudge, `Ctrl+D` duplicate, `Ctrl+S` save.
+  Drop image files directly onto the canvas. Properties panel edits text/font/
+  size/alignment/wrap width, shape stroke/fill/radius, geometry, and QR content
+  (Wi-Fi password can be revealed). Zoom selector (Fit/100/150/200%) with
+  scrollable canvas. Unsaved changes prompt before New/Load/unload; invalid QR
+  or images or text extending outside the label block printing with a clear
+  message.
 - **QR payload builder** — turns messages into scannable QR content: Text/URL,
   Wi-Fi join string (`WIFI:`), Contact vCard, or Email (`mailto:`). Choose error
   correction L/M/Q/H. Encoding happens offline in `web/qr.js`.
-- **Label sizes** — presets plus custom width (across the print head, 5–56 mm)
-  and length (10–200 mm) in 0.1 mm steps. Default is the 87×27 mm label
+- **Label sizes** — presets plus custom width (across the print head, 5–105 mm;
+  56 mm max on the 672-dot 550/550 Turbo, 105 mm on the 1248-dot 5XL) and
+  length (10–200 mm) in 0.1 mm steps. Includes a 5XL shipping preset. Default is the 87×27 mm label
   (1027×318 px at 300 DPI). The browser exports the exact label PNG and the
   server validates its dimensions against the job geometry.
 - **Saved labels** — save, reopen, delete, and quick-print saved designs.
@@ -143,7 +149,8 @@ SQLite (`sql.sqlite`) stores state in `data/dymo.db`:
 
 - `labels` — name, dimensions, raw design JSON, updated timestamp.
 - `jobs` — requests, status/error, timestamps, geometry, `copies_done` progress,
-  PNG blob for preview and reprint.
+  PNG blob for preview and reprint. Finished history is pruned to the newest
+  200 terminal jobs; `DELETE /api/jobs` clears finished history explicitly.
 - `printer_state` — latest printer status snapshot, updated whenever a status
   query or print job runs.
 - `settings` — migration bookkeeping.
@@ -163,6 +170,7 @@ into SQLite on first startup and is never deleted.
 | `GET/PUT/DELETE /api/labels/{id}` | load / update / delete design |
 | `GET /api/jobs` | job history, newest first |
 | `POST /api/jobs` | queue a PNG print job (`png_base64`, geometry, copies) |
+| `DELETE /api/jobs` | clear finished/failed/canceled job history |
 | `GET/DELETE /api/jobs/{id}` | inspect / remove job |
 | `GET /api/jobs/{id}/preview.png` | job PNG |
 | `POST /api/jobs/{id}/cancel` | cancel a queued job |

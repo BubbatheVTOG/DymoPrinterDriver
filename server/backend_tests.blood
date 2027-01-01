@@ -21,7 +21,7 @@ test "backend label CRUD persists across state reloads" {
             let meta = Backend.create_label(raw1)?
             assert meta.id == 1
             assert meta.name == "Label One"
-            let list = Backend.list_labels()
+            let list = Backend.list_labels()?
             assert list.len() == 1
             assert list[0].name == "Label One"
 
@@ -46,7 +46,7 @@ test "backend label CRUD persists across state reloads" {
             let third = Backend.create_label(b"{\"name\":\"Label Two\"}")?
             assert third.id == 2
             Backend.delete_label(1)?
-            let after = Backend.list_labels()
+            let after = Backend.list_labels()?
             assert after.len() == 1
             assert after[0].name == "Label Two"
         }
@@ -56,7 +56,7 @@ test "backend label CRUD persists across state reloads" {
         provide { sql.sqlite.Open(db_path, .{}) } {
             init_schema(data_dir)?
             provide { Printer.Mock(std.sync.Shared.share(mock2)), Backend.Live } {
-                let list = Backend.list_labels()
+                let list = Backend.list_labels()?
                 assert list.len() == 1
                 assert list[0].id == 2
                 assert list[0].name == "Label Two"
@@ -129,7 +129,7 @@ test "backend print queue processes, retries, cancels and reprints jobs" {
             assert Backend.tick()
             assert Backend.get_job(2)?.status == "printed"
 
-            let jobs = Backend.list_jobs()
+            let jobs = Backend.list_jobs()?
             assert jobs.len() == 2
             assert jobs[0].id == 2
 
@@ -184,7 +184,7 @@ test "legacy JSON labels and jobs are imported once into SQLite" {
         provide { sql.sqlite.Open(db_path, .{}) } {
             init_schema(data_dir)?
             provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
-                let labels = Backend.list_labels()
+                let labels = Backend.list_labels()?
                 assert labels.len() == 1
                 assert labels[0].id == 1
                 assert labels[0].name == "Old Label"
@@ -192,7 +192,7 @@ test "legacy JSON labels and jobs are imported once into SQLite" {
                 assert labels[0].length_mm == 87.0
                 let body = Backend.get_label_body(1)?
                 assert std.bytes.eq(body, b"{\"name\":\"Old Label\",\"elements\":[]}")
-                let jobs = Backend.list_jobs()
+                let jobs = Backend.list_jobs()?
                 assert jobs.len() == 1
                 assert jobs[0].id == 7
                 assert jobs[0].status == "printed"
@@ -309,7 +309,7 @@ test "legacy migration failure is logged, retried, and not marked imported" {
         provide { sql.sqlite.Open(db_path, .{}) } {
             init_schema(data_dir)?
             provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
-                assert Backend.list_labels().len() == 0
+                assert Backend.list_labels()?.len() == 0
             }
         }
         std.sys.Fs.write_atomic("${data_dir}/labels.json", b"[{\"id\":1,\"name\":\"Recovered\",\"updated_ms\":5}]")?
@@ -317,9 +317,36 @@ test "legacy migration failure is logged, retried, and not marked imported" {
         provide { sql.sqlite.Open(db_path, .{}) } {
             init_schema(data_dir)?
             provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
-                let labels = Backend.list_labels()
+                let labels = Backend.list_labels()?
                 assert labels.len() == 1
                 assert labels[0].name == "Recovered"
+            }
+        }
+    }
+}
+
+test "submit rejects non-PNG input and unknown label_id" {
+    provide { std.sys.SystemFs, std.sys.Env.Test, std.sys.Clock.Fixed, std.sys.Random.Fixed, std.Log.Null } {
+        let td = std.r#test.TempDir.with_prefix("dymo-validate")?
+        defer { std.r#test.TempDir.close_quiet(move td) }
+        let data_dir = td.join("data")?
+        let png = white_label_png()?
+        std.sys.Fs.make_dir_all(data_dir)?
+        let mock = std.sync.Shared.new_mutex(MockPrinterState.new())
+        defer std.sync.Shared.release_mutex(move mock)
+        provide { sql.sqlite.Open("${data_dir}/dymo.db", .{}) } {
+            init_schema(data_dir)?
+            provide { Printer.Mock(std.sync.Shared.share(mock)), Backend.Live } {
+                let not_png = try { Backend.submit_job("Fake", 0, 1, 27.0, 87.0, b"not a png")?; false } catch {
+                    BackendError.BadRequest { message } => message.contains("PNG"),
+                    _ => ?,
+                }
+                assert not_png
+                let missing_label = try { Backend.submit_job("Missing", 999, 1, 27.0, 87.0, png)?; false } catch {
+                    BackendError.BadRequest { message } => message.contains("does not exist"),
+                    _ => ?,
+                }
+                assert missing_label
             }
         }
     }

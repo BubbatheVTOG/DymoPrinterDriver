@@ -27,14 +27,14 @@ pub struct PrinterStatusView {
 @derive(Eq, Show)
 pub enum PrintError {
     NoDevice
-    OpenFailed
+    OpenFailed { message: str }
     RasterFailed { message: str }
     PrintFailed { message: str }
 }
 
 pub fn PrintError.is_retryable(e: PrintError) -> bool {
     match e {
-        .NoDevice | .OpenFailed => true,
+        .NoDevice | .OpenFailed { .. } => true,
         .RasterFailed { .. } | .PrintFailed { .. } => false,
     }
 }
@@ -42,17 +42,21 @@ pub fn PrintError.is_retryable(e: PrintError) -> bool {
 pub fn PrintError.describe(e: PrintError) -> str {
     match e {
         .NoDevice => "No DYMO 5-series printer found"
-        .OpenFailed => "Could not open the printer"
+        .OpenFailed { message } => message.clone()
         .RasterFailed { message } => message.clone()
         .PrintFailed { message } => message.clone()
     }
 }
 
 pub fn offline_status(now_ms: u64) -> PrinterStatusView {
+    offline_with_error(now_ms, "No DYMO 5-series printer found")
+}
+
+pub fn offline_with_error(now_ms: u64, message: str) -> PrinterStatusView {
     PrinterStatusView {
         connected: false,
         responsive: false,
-        error: "No DYMO 5-series printer found",
+        error: message.clone(),
         product: "",
         head_dots: 672,
         print_status: 0,
@@ -86,14 +90,14 @@ pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock, std.Log } {
     fn status() -> PrinterStatusView {
         let started = std.perf.now_ns()
         let now = wall_ms()
-        let opened: Option<dymo.LiveDevice> = try dymo.open_device(-1, -1)
+        let opened: Result<dymo.LiveDevice, dymo.Error> = try { dymo.open_device(-1, -1)? }
         match opened {
-            .None => {
-                let out = offline_status(now)
+            .Err(err) => {
+                let out = if err is dymo.Error.DeviceNotFound { offline_status(now) } else { offline_with_error(now, err.message()) }
                 log_printer_probe(false, false, 0, out.error, (std.perf.now_ns() - started) / 1_000_000)
                 out
             },
-            .Some(dev) => {
+            .Ok(dev) => {
                 let product = dev.product.clone()
                 let head_dots = dev.head_dots
                 let transport = dev.transport_state()
@@ -162,10 +166,19 @@ pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock, std.Log } {
     fn print_png(png: [u8], copies: u32, media_w: u64, feed_len: u64) -> () fails { PrintError } {
         let started = std.perf.now_ns()
         log_print_event("print_started", copies, media_w, feed_len, 0, "")
-        let opened: Option<dymo.LiveDevice> = try dymo.open_device(-1, -1)
-        let .Some(dev) = opened else {
-            log_print_event("print_failed", copies, media_w, feed_len, (std.perf.now_ns() - started) / 1_000_000, "no DYMO device found")
-            fail PrintError.NoDevice
+        let opened: Result<dymo.LiveDevice, dymo.Error> = try { dymo.open_device(-1, -1)? }
+        let dev = match opened {
+            .Ok(device) => device,
+            .Err(err) => {
+                let elapsed = (std.perf.now_ns() - started) / 1_000_000
+                if err is dymo.Error.DeviceNotFound {
+                    log_print_event("print_failed", copies, media_w, feed_len, elapsed, "no DYMO device found")
+                    fail PrintError.NoDevice
+                }
+                let message = err.message()
+                log_print_event("print_failed", copies, media_w, feed_len, elapsed, message.clone())
+                fail PrintError.OpenFailed { message }
+            },
         }
         let transport = dev.transport_state()
         defer dymo.close_device(dev)
@@ -175,7 +188,7 @@ pub layer Printer.Live: Printer needs { dymo.Libusb, std.sys.Clock, std.Log } {
                 dymo.raster_from_png(png, head_dots, media_w, feed_len)?
             } catch {
                 e => {
-                    let message = "raster conversion failed: $e"
+                    let message = "raster conversion failed: ${e.message()}"
                     log_print_event("print_failed", copies, media_w, feed_len, (std.perf.now_ns() - started) / 1_000_000, message.clone())
                     fail PrintError.RasterFailed { message }
                 },

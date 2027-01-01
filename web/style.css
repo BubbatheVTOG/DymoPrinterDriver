@@ -6,7 +6,7 @@
   --border-strong: #d3d9e6;
   --text: #111827;
   --text-soft: #4b5563;
-  --muted: #8892a4;
+  --muted: #6b7280;
   --accent: #4f46e5;
   --accent-strong: #4338ca;
   --accent-soft: #eef2ff;
@@ -85,7 +85,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   border: 0; background: transparent; padding: 4px 8px; width: 100%; min-width: 0;
   font-weight: 600; font-size: 14px; outline: none;
 }
-.topbar-actions { display: flex; align-items: center; gap: 8px; }
+.topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .printer-pill {
   display: inline-flex; align-items: center; gap: 7px;
@@ -212,7 +212,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .label-actions { display: flex; gap: 2px; opacity: 0.55; transition: opacity 0.18s; }
 .label-row:hover .label-actions { opacity: 1; }
 .label-actions button {
-  width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent;
+  width: 30px; height: 30px; border: 0; border-radius: 7px; background: transparent;
   color: var(--muted); display: grid; place-items: center; font-size: 13px;
   transition: all 0.16s;
 }
@@ -249,7 +249,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   overflow: hidden;
 }
 .toolbar {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
   padding: 9px 12px;
   border-bottom: 1px solid var(--border);
   background: linear-gradient(180deg, #fff, #fafbfe);
@@ -277,7 +277,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 .canvas-scroll {
   flex: 1; min-height: 0; overflow: auto;
-  display: grid; place-items: center;
+  display: flex; align-items: flex-start; justify-content: center;
   padding: 28px;
   background:
     radial-gradient(circle at 1px 1px, rgba(100, 116, 139, 0.16) 1px, transparent 0) 0 0 / 18px 18px,
@@ -286,6 +286,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .canvas-stage {
   display: flex; flex-direction: column; align-items: center; gap: 12px;
   max-width: 100%;
+  margin: auto;
 }
 #editor-canvas {
   display: block;
@@ -294,13 +295,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   background: #fff;
   border-radius: 6px;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
-  cursor: default;
-  touch-action: none;
-  transition: box-shadow 0.25s var(--ease), width 0.25s var(--ease);
+  cursor: grab;
+  touch-action: pan-x pan-y;
+  transition: box-shadow 0.25s var(--ease);
 }
 #editor-canvas:hover { box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2), 0 2px 8px rgba(15, 23, 42, 0.08); }
-#editor-canvas.dragging { box-shadow: 0 28px 70px rgba(79, 70, 229, 0.22), 0 2px 8px rgba(15, 23, 42, 0.08); }
+#editor-canvas.dragging { cursor: grabbing; box-shadow: 0 28px 70px rgba(79, 70, 229, 0.22), 0 2px 8px rgba(15, 23, 42, 0.08); }
 .canvas-caption { font-size: 11px; color: var(--muted); text-align: center; }
+#editor-canvas:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.zoom-field { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--muted); }
+.zoom-field select { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 4px 6px; font-size: 11px; }
+.btn-small { padding: 5px 9px; font-size: 11px; }
 
 /* Right panel */
 .panel-right { display: flex; flex-direction: column; }
@@ -375,7 +380,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .layer-name { flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .layer-kind { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .layer-btns { display: flex; gap: 1px; }
-.layer-btns button { width: 22px; height: 22px; border: 0; background: transparent; color: var(--muted); border-radius: 6px; font-size: 11px; display: grid; place-items: center; transition: all 0.15s; }
+.layer-btns button { width: 28px; height: 28px; border: 0; background: transparent; color: var(--muted); border-radius: 6px; font-size: 12px; display: grid; place-items: center; transition: all 0.15s; }
 .layer-btns button:hover { background: var(--accent-soft); color: var(--accent); }
 
 /* Queue */
@@ -415,7 +420,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .job-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .job-btn {
   border: 1px solid var(--border); background: var(--panel-soft); border-radius: 7px;
-  padding: 3px 8px; font-size: 10.5px; font-weight: 600; color: var(--text-soft);
+  padding: 5px 9px; min-height: 28px; font-size: 11px; font-weight: 600; color: var(--text-soft);
   transition: all 0.16s var(--ease);
 }
 .job-btn:hover { background: #fff; border-color: #c7ccf7; color: var(--accent); }
@@ -478,6 +483,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .topbar { flex-wrap: wrap; }
   .topbar-name { order: 3; flex-basis: 100%; justify-content: stretch; }
   .name-input-wrap { width: 100%; }
+}
+@media (pointer: coarse) {
+  .job-btn { min-height: 38px; padding: 8px 12px; font-size: 12px; }
+  .layer-btns button, .label-actions button, .icon-btn, .tool-btn { min-width: 38px; min-height: 38px; }
+}
+@media (max-width: 900px) {
+  .toolbar { align-items: flex-start; }
+  .canvas-scroll { align-items: flex-start; justify-content: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

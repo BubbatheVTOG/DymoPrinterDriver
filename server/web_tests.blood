@@ -39,7 +39,7 @@ test "web API serves labels, jobs, printer status and static files" {
             assert config.status == 200
             let media: MediaConfig = std.json.decode_bytes<MediaConfig>(response_bytes(config))?
             assert media.dpi == 300
-            assert media.presets.len() == 4
+            assert media.presets.len() == 5
             assert media.presets[0].width_mm == 27.0
 
             let status = http.call(http.Method.Get, "/api/printer/status")

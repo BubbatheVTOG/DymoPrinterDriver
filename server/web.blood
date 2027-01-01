@@ -15,10 +15,11 @@ pub struct MediaConfig {
         MediaPreset { name: "Address 89 x 28 mm", width_mm: 28.0, length_mm: 89.0 },
         MediaPreset { name: "Multi-purpose 56 x 32 mm", width_mm: 56.0, length_mm: 32.0 },
         MediaPreset { name: "Return address 47 x 12 mm", width_mm: 12.0, length_mm: 47.0 },
+        MediaPreset { name: "Shipping 5XL 102 x 152 mm", width_mm: 102.0, length_mm: 152.0 },
     ]
     pub dpi: u64 = 300
     pub min_width_mm: f64 = 5.0
-    pub max_width_mm: f64 = 56.0
+    pub max_width_mm: f64 = 105.0
     pub min_length_mm: f64 = 10.0
     pub max_length_mm: f64 = 200.0
 }
@@ -71,8 +72,17 @@ priv fn serve_static(web_dir: str, file: str, req: http.Request) -> http.Respons
     http.serve_file(root, file, req)
 }
 
+@derive(std.Json)
+pub struct DeletedCount {
+    pub deleted: u64
+}
+
 priv fn list_labels_resp() -> http.Response needs { Backend } {
-    http.Response.json(200, Backend.list_labels())
+    let result: Result<Vec<LabelMeta>, BackendError> = try { Backend.list_labels()? }
+    match result {
+        .Ok(labels) => http.Response.json(200, labels),
+        .Err(e) => backend_response(e),
+    }
 }
 
 priv fn create_label_resp(body: [u8]) -> http.Response needs { Backend } {
@@ -108,7 +118,19 @@ priv fn delete_label_resp(id: u64) -> http.Response needs { Backend } {
 }
 
 priv fn list_jobs_resp() -> http.Response needs { Backend } {
-    http.Response.json(200, Backend.list_jobs())
+    let result: Result<Vec<JobRecord>, BackendError> = try { Backend.list_jobs()? }
+    match result {
+        .Ok(jobs) => http.Response.json(200, jobs),
+        .Err(e) => backend_response(e),
+    }
+}
+
+priv fn clear_jobs_resp() -> http.Response needs { Backend } {
+    let result: Result<u64, BackendError> = try { Backend.clear_finished_jobs()? }
+    match result {
+        .Ok(deleted) => http.Response.json(200, DeletedCount { deleted }),
+        .Err(e) => backend_response(e),
+    }
 }
 
 priv fn get_job_resp(id: u64) -> http.Response needs { Backend } {
@@ -221,6 +243,9 @@ pub layer WebApp(move web_dir: str, move api_token: str): http.App needs { Backe
         b.add(http.Method.Post, "/api/jobs/{id}/retry", 16)?
         b.add(http.Method.Post, "/api/jobs/{id}/reprint", 17)?
         b.add(http.Method.Delete, "/api/jobs/{id}", 18)?
+        b.add(http.Method.Get, "/index.html", 19)?
+        b.add(http.Method.Delete, "/api/jobs", 20)?
+        b.add(http.Method.Get, "/favicon.ico", 21)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -312,6 +337,9 @@ priv fn dispatch(web_dir: str, mut req: http.Request) -> http.Response needs { B
                 .Some(id) => delete_job_resp(id),
                 .None => error_response(400, "invalid job id: expected unsigned integer"),
             },
+            19 => serve_static(web_dir, "index.html", req),
+            20 => clear_jobs_resp(),
+            21 => http.Response.no_content(),
             _ => http.Response.status(404),
         }
 }

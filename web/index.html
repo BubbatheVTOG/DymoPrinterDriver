@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f4f5f9">
   <title>DYMO Studio</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -16,7 +17,7 @@
         </div>
         <div class="brand-text">
           <h1>DYMO Studio</h1>
-          <span>LabelWriter 550</span>
+          <span id="brand-subtitle">LabelWriter 550</span>
         </div>
       </div>
 
@@ -28,7 +29,7 @@
       </div>
 
       <div class="topbar-actions">
-        <button id="printer-pill" class="printer-pill" type="button" title="Printer status">
+        <button id="printer-pill" class="printer-pill" type="button" title="Printer status" aria-label="Printer status">
           <span class="status-dot"></span>
           <span id="printer-pill-text">Connecting…</span>
         </button>
@@ -77,7 +78,7 @@
         <section class="panel-section grow">
           <div class="section-head">
             <h2>Saved labels</h2>
-            <button id="btn-refresh-labels" class="icon-btn" type="button" title="Refresh saved labels">↻</button>
+            <button id="btn-refresh-labels" class="icon-btn" type="button" title="Refresh saved labels" aria-label="Refresh saved labels">↻</button>
           </div>
           <div id="label-list" class="label-list"></div>
         </section>
@@ -109,24 +110,25 @@
             <button id="btn-delete" class="tool-btn danger" type="button" title="Delete (Del)">Delete</button>
           </div>
           <div class="toolbar-spacer"></div>
+          <label class="zoom-field"><span>Zoom</span><select id="zoom-select"><option value="fit">Fit</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option></select></label>
           <div class="label-chip" id="canvas-dims">87 × 27 mm · 1027 × 318 px</div>
         </div>
         <div class="canvas-scroll" id="canvas-scroll">
           <div class="canvas-stage" id="canvas-stage">
-            <canvas id="editor-canvas" width="1027" height="318" aria-label="Label design canvas"></canvas>
-            <div class="canvas-caption">300 DPI print preview · drag elements to move · corner handles to resize</div>
+            <canvas id="editor-canvas" width="1027" height="318" tabindex="0" aria-label="Label design canvas" aria-describedby="canvas-caption"></canvas>
+            <div class="canvas-caption" id="canvas-caption">300 DPI print preview · drag elements to move · corner handles to resize</div>
           </div>
         </div>
       </section>
 
       <aside class="panel panel-right">
         <div class="tabs" role="tablist">
-          <button class="tab active" type="button" data-tab="design" role="tab">Design</button>
-          <button class="tab" type="button" data-tab="queue" role="tab">Queue <span id="queue-badge" class="badge">0</span></button>
-          <button class="tab" type="button" data-tab="printer" role="tab">Printer</button>
+          <button class="tab active" type="button" data-tab="design" role="tab" id="tab-btn-design" aria-selected="true" aria-controls="tab-design" tabindex="0">Design</button>
+          <button class="tab" type="button" data-tab="queue" role="tab" id="tab-btn-queue" aria-selected="false" aria-controls="tab-queue" tabindex="-1">Queue <span id="queue-badge" class="badge">0</span></button>
+          <button class="tab" type="button" data-tab="printer" role="tab" id="tab-btn-printer" aria-selected="false" aria-controls="tab-printer" tabindex="-1">Printer</button>
         </div>
         <div class="tab-body">
-          <div class="tab-pane active" id="tab-design">
+          <div class="tab-pane active" id="tab-design" role="tabpanel" aria-labelledby="tab-btn-design">
             <div id="inspector-empty" class="empty-state">
               <div class="empty-icon">✦</div>
               <p>Select an element to edit it, or drag something from the left.</p>
@@ -138,18 +140,19 @@
             </section>
           </div>
 
-          <div class="tab-pane" id="tab-queue">
+          <div class="tab-pane" id="tab-queue" role="tabpanel" aria-labelledby="tab-btn-queue">
             <div class="section-head">
               <h2>Print queue</h2>
-              <button id="btn-refresh-jobs" class="icon-btn" type="button" title="Refresh queue">↻</button>
+              <button id="btn-refresh-jobs" class="icon-btn" type="button" title="Refresh queue" aria-label="Refresh queue">↻</button>
+              <button id="btn-clear-jobs" class="btn btn-quiet btn-small" type="button">Clear finished</button>
             </div>
             <div id="job-list" class="job-list"></div>
           </div>
 
-          <div class="tab-pane" id="tab-printer">
+          <div class="tab-pane" id="tab-printer" role="tabpanel" aria-labelledby="tab-btn-printer">
             <div class="section-head">
               <h2>Printer status</h2>
-              <button id="btn-refresh-printer" class="icon-btn" type="button" title="Refresh printer status">↻</button>
+              <button id="btn-refresh-printer" class="icon-btn" type="button" title="Refresh printer status" aria-label="Refresh printer status">↻</button>
             </div>
             <div id="printer-detail" class="printer-detail"></div>
           </div>
@@ -157,7 +160,7 @@
       </aside>
     </main>
 
-    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
     <input type="file" id="image-input" accept="image/*" hidden>
   </div>
   <script src="/qr.js"></script>
