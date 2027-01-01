@@ -228,7 +228,7 @@ pub fn MockPrinterState.new() -> MockPrinterState {
             product: "DYMO LabelWriter 550 (mock)",
             head_dots: 672,
             print_status: 0,
-            print_status_text: "idle (lock held by us)",
+            print_status_text: "idle / ready",
             job_id: 0,
             label_index: 0,
             head_state: 0,

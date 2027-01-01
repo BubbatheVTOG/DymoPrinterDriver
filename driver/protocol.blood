@@ -97,7 +97,7 @@ pub fn is_supported_pid(pid: u16) -> bool {
 
 pub fn status_text(status: u8) -> str {
     match status {
-        0 => "idle (lock held by us)",
+        0 => "idle / ready",
         1 => "printing",
         2 => "error",
         3 => "cancel",

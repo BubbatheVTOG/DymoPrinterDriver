@@ -42,6 +42,7 @@ test "status reply decodes every field at its documented offset" {
     assert s.label_count == 250
     assert s.eps_present
     assert s.head_voltage == 24
+    assert status_text(0) == "idle / ready"
     assert status_text(1) == "printing"
     assert status_text(5) == "lock NOT granted (other host)"
     assert status_text(99) == "?"
