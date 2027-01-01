@@ -1,0 +1,1173 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "DYMO LabelWriter 550 Server API",
+    "version": "0.2.0",
+    "description": "Local HTTP API for designing labels, managing saved designs, submitting print jobs to the queue, and inspecting printer status. The browser app uses the same endpoints. API token auth is optional; when DYMO_API_TOKEN is set, send Authorization: Bearer <token> for /api/*."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Current server origin"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {}
+  ],
+  "tags": [
+    {
+      "name": "System",
+      "description": "Configuration and API metadata"
+    },
+    {
+      "name": "Labels",
+      "description": "Saved label designs"
+    },
+    {
+      "name": "Jobs",
+      "description": "Print queue and job history"
+    },
+    {
+      "name": "Printer",
+      "description": "DYMO LabelWriter status"
+    }
+  ],
+  "paths": {
+    "/api/config": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get media presets and size limits",
+        "operationId": "getConfig",
+        "responses": {
+          "200": {
+            "description": "Media configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaConfig"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/printer/status": {
+      "get": {
+        "tags": [
+          "Printer"
+        ],
+        "summary": "Get live printer status",
+        "operationId": "getPrinterStatus",
+        "description": "Queries the printer when available; returns the last SQLite snapshot with cached=true when offline/asleep.",
+        "responses": {
+          "200": {
+            "description": "Printer status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrinterStatus"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/labels": {
+      "get": {
+        "tags": [
+          "Labels"
+        ],
+        "summary": "List saved labels",
+        "operationId": "listLabels",
+        "description": "Returns saved label metadata newest first.",
+        "responses": {
+          "200": {
+            "description": "Saved labels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelMeta"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Labels"
+        ],
+        "summary": "Create a saved label",
+        "operationId": "createLabel",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Design"
+              },
+              "example": {
+                "version": 1,
+                "name": "Address",
+                "width_mm": 28,
+                "length_mm": 89,
+                "elements": [
+                  {
+                    "id": "t1",
+                    "type": "text",
+                    "text": "Hello",
+                    "x": 64,
+                    "y": 64,
+                    "fontSize": 64,
+                    "bold": true
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created label metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelMeta"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/labels/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/LabelId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Labels"
+        ],
+        "summary": "Get a saved label design",
+        "operationId": "getLabel",
+        "responses": {
+          "200": {
+            "description": "Raw design JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Design"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Labels"
+        ],
+        "summary": "Update a saved label",
+        "operationId": "updateLabel",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Design"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated label metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelMeta"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Labels"
+        ],
+        "summary": "Delete a saved label",
+        "operationId": "deleteLabel",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/jobs": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "List print jobs",
+        "operationId": "listJobs",
+        "description": "Returns job history newest first, including status, copies_done and preview metadata.",
+        "responses": {
+          "200": {
+            "description": "Jobs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobRecord"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Submit a print job",
+        "operationId": "submitJob",
+        "description": "Queue a PNG label render. The PNG must match length_px x width_px generated from width_mm/length_mm at 300 DPI. The queue prints one copy per 200 ms tick. A PNG renderer is not provided by the HTTP API; render the design in the browser/WebMCP or supply a matching PNG generated externally.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitJobRequest"
+              },
+              "example": {
+                "name": "Address Label",
+                "label_id": 0,
+                "copies": 1,
+                "width_mm": 28,
+                "length_mm": 89,
+                "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRecord"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Clear finished job history",
+        "operationId": "clearFinishedJobs",
+        "description": "Deletes printed, failed and canceled jobs; queued/printing jobs are kept.",
+        "responses": {
+          "200": {
+            "description": "Number deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedCount"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Get a job record",
+        "operationId": "getJob",
+        "responses": {
+          "200": {
+            "description": "Job record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Delete a job record",
+        "operationId": "deleteJob",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        },
+        "description": "Deletes the job record (any status). Cancel a queued job first if it should not print."
+      }
+    },
+    "/api/jobs/{id}/preview.png": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Get job preview PNG",
+        "operationId": "getJobPreview",
+        "responses": {
+          "200": {
+            "description": "Label PNG",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Cancel a queued job",
+        "operationId": "cancelJob",
+        "responses": {
+          "200": {
+            "description": "Canceled job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/retry": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Retry a failed or canceled job",
+        "operationId": "retryJob",
+        "description": "Requeues remaining unprinted copies from copies_done.",
+        "responses": {
+          "200": {
+            "description": "Retried job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/reprint": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Reprint an existing job image",
+        "operationId": "reprintJob",
+        "responses": {
+          "202": {
+            "description": "New queued job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRecord"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get this OpenAPI document",
+        "operationId": "getOpenApi",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1 JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Optional token configured by DYMO_API_TOKEN; required for /api/* when set."
+      }
+    },
+    "parameters": {
+      "LabelId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "Saved label id."
+      },
+      "JobId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "description": "Print job id."
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "Error response",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "Invalid id/path parameter",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing or invalid Authorization bearer token when DYMO_API_TOKEN is configured",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Cross-origin mutating request rejected by Origin check",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "MediaPreset": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "width_mm": {
+            "type": "number"
+          },
+          "length_mm": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "width_mm",
+          "length_mm"
+        ]
+      },
+      "MediaConfig": {
+        "type": "object",
+        "properties": {
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MediaPreset"
+            }
+          },
+          "dpi": {
+            "type": "integer"
+          },
+          "min_width_mm": {
+            "type": "number"
+          },
+          "max_width_mm": {
+            "type": "number"
+          },
+          "min_length_mm": {
+            "type": "number"
+          },
+          "max_length_mm": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "presets",
+          "dpi",
+          "min_width_mm",
+          "max_width_mm",
+          "min_length_mm",
+          "max_length_mm"
+        ]
+      },
+      "Design": {
+        "type": "object",
+        "description": "Label design JSON. width_mm is across the print head; length_mm is along the feed. Canvas pixels = floor(mm * 300/25.4).",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "default": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "width_mm": {
+            "type": "number",
+            "minimum": 5,
+            "maximum": 105,
+            "description": "Across print head; 550/550 Turbo max 56 mm, 5XL max 105 mm."
+          },
+          "length_mm": {
+            "type": "number",
+            "minimum": 10,
+            "maximum": 200,
+            "description": "Along feed."
+          },
+          "elements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DesignElement"
+            }
+          }
+        },
+        "required": [
+          "elements"
+        ]
+      },
+      "DesignElement": {
+        "type": "object",
+        "description": "One of: text, rect, ellipse, line, image, qr. Text and lines use x/y/x1/y1/x2/y2 in canvas pixels; image data is a base64 data URL.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "rect",
+              "ellipse",
+              "line",
+              "image",
+              "qr"
+            ]
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "w": {
+            "type": "number"
+          },
+          "h": {
+            "type": "number"
+          },
+          "x1": {
+            "type": "number"
+          },
+          "y1": {
+            "type": "number"
+          },
+          "x2": {
+            "type": "number"
+          },
+          "y2": {
+            "type": "number"
+          },
+          "text": {
+            "type": "string"
+          },
+          "fontFamily": {
+            "type": "string"
+          },
+          "fontSize": {
+            "type": "number"
+          },
+          "bold": {
+            "type": "boolean"
+          },
+          "italic": {
+            "type": "boolean"
+          },
+          "align": {
+            "type": "string",
+            "enum": [
+              "left",
+              "center",
+              "right"
+            ]
+          },
+          "wrapWidth": {
+            "type": "number"
+          },
+          "strokeWidth": {
+            "type": "number"
+          },
+          "fill": {
+            "type": "boolean"
+          },
+          "radius": {
+            "type": "number"
+          },
+          "qrType": {
+            "type": "string",
+            "enum": [
+              "text",
+              "wifi",
+              "contact",
+              "email"
+            ]
+          },
+          "data": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "ecl": {
+            "type": "string",
+            "enum": [
+              "L",
+              "M",
+              "Q",
+              "H"
+            ]
+          },
+          "rotation": {
+            "type": "number"
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "LabelMeta": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "width_mm": {
+            "type": "number"
+          },
+          "length_mm": {
+            "type": "number"
+          },
+          "updated_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "width_mm",
+          "length_mm",
+          "updated_ms"
+        ]
+      },
+      "JobRecord": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "label_id": {
+            "type": "integer"
+          },
+          "copies": {
+            "type": "integer"
+          },
+          "width_mm": {
+            "type": "number"
+          },
+          "length_mm": {
+            "type": "number"
+          },
+          "width_px": {
+            "type": "integer"
+          },
+          "length_px": {
+            "type": "integer"
+          },
+          "copies_done": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "printing",
+              "printed",
+              "failed",
+              "canceled"
+            ]
+          },
+          "created_ms": {
+            "type": "integer"
+          },
+          "updated_ms": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "copies",
+          "copies_done",
+          "width_mm",
+          "length_mm"
+        ]
+      },
+      "SubmitJobRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "default": ""
+          },
+          "label_id": {
+            "type": "integer",
+            "default": 0
+          },
+          "copies": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 1
+          },
+          "width_mm": {
+            "type": "number",
+            "default": 27
+          },
+          "length_mm": {
+            "type": "number",
+            "default": 87
+          },
+          "png_base64": {
+            "type": "string",
+            "description": "Standard base64 PNG with width=length_px and height=width_px."
+          }
+        },
+        "required": [
+          "png_base64"
+        ]
+      },
+      "PrinterStatus": {
+        "type": "object",
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "responsive": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "product": {
+            "type": "string"
+          },
+          "head_dots": {
+            "type": "integer"
+          },
+          "print_status": {
+            "type": "integer"
+          },
+          "print_status_text": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "integer"
+          },
+          "label_index": {
+            "type": "integer"
+          },
+          "head_state": {
+            "type": "integer"
+          },
+          "density": {
+            "type": "integer"
+          },
+          "bay_status": {
+            "type": "integer"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "error_id": {
+            "type": "integer"
+          },
+          "label_count": {
+            "type": "integer"
+          },
+          "eps_present": {
+            "type": "boolean"
+          },
+          "head_voltage": {
+            "type": "integer"
+          },
+          "last_checked_ms": {
+            "type": "integer"
+          },
+          "cached": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "connected",
+          "responsive",
+          "product",
+          "sku",
+          "label_count",
+          "cached"
+        ]
+      },
+      "DeletedCount": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      }
+    }
+  }
+}

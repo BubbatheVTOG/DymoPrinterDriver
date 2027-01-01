@@ -34,7 +34,7 @@ const server = http.createServer((req, res) => {
     });
   }
   if (url.pathname.startsWith('/api/')) return json(res, { id: 1, deleted: 0 });
-  const rel = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+  const rel = url.pathname === '/' ? 'index.html' : url.pathname === '/docs' ? 'api-docs.html' : url.pathname.slice(1);
   const file = path.resolve(webDir, rel);
   if (!file.startsWith(webDir + path.sep) || !fs.existsSync(file)) {
     res.writeHead(404); res.end('not found'); return;
@@ -113,6 +113,7 @@ try {
   };
   await send('Runtime.enable');
   await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__webmcpTools = new Map(); window.toolManager = { registerTool: async (tool) => { window.__webmcpTools.set(tool.name, tool); }, waitForToolsUntil: () => {} };` });
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 850, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
   await sleep(1000);
@@ -134,6 +135,31 @@ try {
   })()`);
   assert(desktop.dims.startsWith('89 × 28 mm'), `expected 89 × 28 mm lock, got ${desktop.dims}`);
   assert(desktop.locked && desktop.compat > 0 && desktop.separator && desktop.incompat > 0, 'template grouping/media lock invalid');
+  const mcp = await evaluate(`(async () => {
+    await window.DymoWebMCP.ready;
+    const names = [...window.__webmcpTools.keys()];
+    const add = await window.__webmcpTools.get('add_element').execute({ type: 'text', text: 'Agent', x: 40, y: 40 });
+    const changed = await window.__webmcpTools.get('update_element').execute({ id: add.id, changes: { fontSize: 40, rotation: 15 } });
+    const removed = await window.__webmcpTools.get('remove_elements').execute({ ids: [add.id] });
+    const preview = await window.__webmcpTools.get('get_label_preview').execute({ max_width_px: 128 });
+    const openapi = await (await fetch('/openapi.json')).json();
+    const docs = await fetch('/docs');
+    return {
+      count: names.length,
+      hasSchema: !!window.__webmcpTools.get('add_element').naturalLanguageProperties.inputSchema,
+      annotation: window.__webmcpTools.get('print_label').naturalLanguageProperties.annotations.effectHint,
+      changedFont: changed.element.fontSize,
+      changedRotation: changed.element.rotation,
+      removed: removed.removed_ids.length,
+      preview: preview.data_url.startsWith('data:image/png') && preview.width_px === 128,
+      openapi: openapi.openapi,
+      paths: Object.keys(openapi.paths).length,
+      docsOk: docs.ok,
+    };
+  })()`);
+  assert(mcp.count >= 20 && mcp.hasSchema && mcp.annotation === 'consequential', `WebMCP tool surface invalid: ${JSON.stringify(mcp)}`);
+  assert(mcp.changedFont === 40 && mcp.changedRotation === 15 && mcp.removed === 1 && mcp.preview, `WebMCP edit flow failed: ${JSON.stringify(mcp)}`);
+  assert(mcp.openapi === '3.1.0' && mcp.paths >= 10 && mcp.docsOk, `OpenAPI/docs invalid: ${JSON.stringify(mcp)}`);
   await evaluate(`window.DymoIO.downloadBlob = () => {}; document.querySelector('[data-template-id="address"]').click();`);
   await sleep(150);
   const gallery = await evaluate(`({ cards: document.querySelectorAll('.template-card').length, thumbs: [...document.querySelectorAll('.template-card img')].filter((i) => i.src.startsWith('data:image')).length, select: document.querySelector('#template-select').value, active: document.querySelector('.template-card.active')?.dataset.templateId })`);
@@ -195,6 +221,28 @@ try {
   await evaluate(`document.querySelector('#panel-right [data-mobile-collapse]').click()`);
   await sleep(150);
   assert(await evaluate(`document.querySelector('#panel-right').classList.contains('peek')`), 'sheet collapse failed');
+  const docsView = await evaluate(`(async () => {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;left:0;top:0;width:390px;height:800px;visibility:hidden';
+    document.body.appendChild(frame);
+    await new Promise((resolve, reject) => {
+      frame.onload = resolve;
+      frame.onerror = reject;
+      frame.src = '/docs';
+    });
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    const doc = frame.contentDocument;
+    const origin = frame.contentWindow.location.origin;
+    const result = {
+      endpoints: doc.querySelectorAll('details.endpoint').length,
+      schemas: doc.querySelectorAll('.schema-card').length,
+      overflow: doc.documentElement.scrollWidth <= frame.contentWindow.innerWidth,
+      curl: doc.body.textContent.includes('curl -X GET ' + origin + '/api/config'),
+    };
+    frame.remove();
+    return result;
+  })()`);
+  assert(docsView.endpoints >= 10 && docsView.schemas >= 8 && docsView.overflow && docsView.curl, `API docs page invalid: ${JSON.stringify(docsView)}`);
   assert(errors.length === 0, `runtime errors: ${errors.join('; ')}`);
   assert(dialogs.length === 0, `unexpected dialogs: ${dialogs.join('; ')}`);
   console.log('ui-smoke ok');

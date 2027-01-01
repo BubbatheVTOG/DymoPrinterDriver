@@ -31,6 +31,9 @@ test "web API serves labels, jobs, printer status and static files" {
         std.sys.Fs.write_atomic("${web_dir}/ui.js", b"// ui")?
         std.sys.Fs.write_atomic("${web_dir}/api.js", b"// api")?
         std.sys.Fs.write_atomic("${web_dir}/draft.js", b"// draft")?
+        std.sys.Fs.write_atomic("${web_dir}/webmcp.js", b"// webmcp")?
+        std.sys.Fs.write_atomic("${web_dir}/openapi.json", b"{}")?
+        std.sys.Fs.write_atomic("${web_dir}/api-docs.html", b"<html>api docs</html>")?
         let data_dir = td.join("data")?
         let png = test_label_png()?
         std.sys.Fs.make_dir_all(data_dir)?
@@ -43,10 +46,16 @@ test "web API serves labels, jobs, printer status and static files" {
             let home = http.call(http.Method.Get, "/")
             assert home.status == 200
             assert response_text(home).contains("DYMO")
-            for name in ["model.js", "geometry.js", "templates.js", "io.js", "rulers.js", "view.js", "ui.js", "api.js", "draft.js"] {
+            for name in ["model.js", "geometry.js", "templates.js", "io.js", "rulers.js", "view.js", "ui.js", "api.js", "draft.js", "webmcp.js", "openapi.json", "api-docs.html"] {
                 let asset = http.call(http.Method.Get, "/${name}")
                 assert asset.status == 200
             }
+
+            let docs = http.call(http.Method.Get, "/docs")
+            assert docs.status == 200
+            assert response_text(docs).contains("api docs")
+            let spec = http.call(http.Method.Get, "/api/openapi.json")
+            assert spec.status == 200
 
             let config = http.call(http.Method.Get, "/api/config")
             assert config.status == 200

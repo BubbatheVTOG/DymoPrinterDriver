@@ -51,6 +51,40 @@ The same app switches to a touch layout at or below 1024 px:
 </p>
 <p align="center"><sub>A sample of the built-in templates, rendered from the app's actual 300 DPI PNG exports.</sub></p>
 
+## Agent integration
+
+- **WebMCP** — in a WebMCP-capable browser the page registers structured editor tools through
+  the current `window.toolManager` shape or the Chrome early-preview
+  `document.modelContext` / `navigator.modelContext` shape. A page without native support
+  degrades cleanly and still exposes the same API as `window.DymoStudio` and
+  `window.DymoWebMCP.invoke`.
+  Tools cover the full editor workflow:
+  - **Read/inspect:** `get_editor_state`, `get_design`, `get_label_preview` (current, saved
+    label id or arbitrary design), `list_templates`, `list_saved_labels`, `get_saved_label`,
+    `get_printer_status`, `list_jobs`.
+  - **Design/edit:** `set_design`, `set_label_properties`, `set_media_lock`, `add_element`,
+    `update_element`, `remove_elements`, `select_elements`, `arrange_elements` (duplicate,
+    align, group/ungroup, rotate, bring front/send back), `history` (undo/redo),
+    `apply_template`.
+  - **Persistence/print/queue:** `save_label`, `load_label`, `delete_label`, `new_label`,
+    `print_label` (current/saved/test), `manage_job` (cancel/retry/reprint/delete),
+    `clear_finished_jobs`, `set_view`.
+  Each tool has an explicit JSON Schema and read-only, modifies or consequential safety
+  annotations (plus confirmation dialogs for consequential operations). All tools call the
+  shared `window.DymoStudio` service boundary so agent actions stay synchronized with the
+  visible UI, validation, undo history and autosave. The tool surface is progressive
+  enhancement: Chromium-based browsers currently gate WebMCP behind an origin trial/flag
+  (Chrome 146+ with `#enable-webmcp-testing` for local development); `window.DymoStudio` and
+  `window.DymoWebMCP.invoke(name, args)` work in any modern browser.
+- **HTTP API / OpenAPI** — while the server is running, open
+  `http://localhost:8080/docs` for the self-contained API reference or
+  `http://localhost:8080/openapi.json` (also `/api/openapi.json`) for the raw OpenAPI 3.1
+  document. The spec documents every label, job, printer and config endpoint with schemas,
+  examples, optional bearer auth, and 400/401/403/404/422/500 error responses. Direct HTTP
+  agents must provide a matching `png_base64` render for `POST /api/jobs`; the browser/WebMCP
+  path provides `get_label_preview` and PNG export without needing a server-side renderer.
+
+
 ## Hardware
 
 <p align="center">
@@ -107,11 +141,13 @@ rejected with 403, and API responses send `Cache-Control: no-store`.
 │   ├── io.js              # JSON/PNG export and file import helpers
 │   ├── rulers.js          # millimeter ruler canvas renderers
 │   ├── view.js            # zoom/pinch math and touch selection metrics
+│   ├── webmcp.js          # WebMCP agent tools + service adapter
+│   ├── openapi.json       # OpenAPI 3.1 spec for the HTTP API
+│   ├── api-docs.html      # self-contained API docs page
 │   ├── qr.js              # offline QR encoder (byte mode, v1-10, ECC L/M/Q/H)
 │   └── *.test.mjs         # QR, model, geometry, template and IO tests
 ├── docs/images/           # README screenshots, gallery and graphics
 ├── scripts/               # check.sh + headless ui-smoke.mjs
-├── .github/workflows/     # Node/UI CI checks
 ├── .agents/skills/        # project workflow skills for maintainers/agents
 ├── demo/                  # small hardware demo CLI (dymo.main)
 └── package.lock

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DYMO LabelWriter API Docs</title>
+  <style>
+    :root { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #111827; background: #f2f4f8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.5; }
+    header { background: #0f172a; color: #f8fafc; padding: 28px 24px; }
+    header .inner { max-width: 1080px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; }
+    header p { margin: 0; color: #cbd5e1; max-width: 720px; }
+    header a { color: #c7d2fe; }
+    main { max-width: 1080px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 22px; }
+    .panel { background: #fff; border: 1px solid #e3e7ef; border-radius: 14px; padding: 18px; box-shadow: 0 1px 2px rgba(15,23,42,.05); }
+    .panel h2 { margin: 0 0 10px; font-size: 17px; }
+    .muted { color: #64748b; font-size: 13px; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    code { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 12px; }
+    pre { background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px; overflow: auto; font-size: 12px; line-height: 1.45; }
+    details.endpoint { border: 1px solid #e3e7ef; border-radius: 11px; margin: 10px 0; overflow: hidden; }
+    details.endpoint summary { cursor: pointer; padding: 10px 12px; display: flex; align-items: center; gap: 10px; list-style: none; background: #f8f9fc; }
+    details.endpoint summary::-webkit-details-marker { display: none; }
+details.endpoint summary::before { content: '▸'; flex: 0 0 auto; color: #64748b; font-size: 12px; }
+details.endpoint[open] summary::before { content: '▾'; }
+details.endpoint summary:focus-visible { outline: 2px solid #4f46e5; outline-offset: -2px; }
+.schema-card { border: 1px solid #e3e7ef; border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: #fbfcfe; }
+.schema-card h4 { margin: 0 0 4px; }
+.schema-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 12px; }
+.schema-table th, .schema-table td { text-align: left; padding: 4px 6px; border-top: 1px solid #e3e7ef; vertical-align: top; overflow-wrap: anywhere; }
+.schema-table th { color: #64748b; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
+    .method { display: inline-block; min-width: 58px; text-align: center; border-radius: 6px; padding: 2px 7px; font-size: 11px; font-weight: 800; color: #fff; }
+    .method.get { background: #2563eb; } .method.post { background: #047857; } .method.put { background: #b45309; } .method.delete { background: #dc2626; }
+    .path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; }
+    .summary { color: #4b5563; font-size: 12.5px; }
+    .body { padding: 12px; border-top: 1px solid #e3e7ef; font-size: 13px; }
+    .body h4 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #64748b; }
+    .kv { display: flex; gap: 8px; margin: 3px 0; font-size: 12.5px; }
+    .kv strong { min-width: 95px; color: #4b5563; }
+    .pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #eef2ff; color: #4f46e5; }
+    .error { color: #b91c1c; }
+    footer { max-width: 1080px; margin: 0 auto; padding: 0 24px 32px; color: #475569; font-size: 12px; }
+    @media (max-width: 640px) {
+      header, main { padding-left: 16px; padding-right: 16px; }
+      .kv { flex-direction: column; gap: 0; }
+      details.endpoint summary { min-height: 44px; flex-wrap: wrap; gap: 6px; }
+      .summary { flex-basis: 100%; }
+      .path { overflow-wrap: anywhere; }
+      .schema-table th, .schema-table td { padding: 5px 4px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="inner">
+      <h1>DYMO LabelWriter API</h1>
+      <p>OpenAPI 3.1 reference for the local Blood HTTP server. Use it to drive labels, the print queue and printer status directly. <a href="/openapi.json">Raw openapi.json</a> · <a href="/">Open DYMO Studio</a></p>
+    </div>
+  </header>
+  <main>
+    <section class="panel" id="overview"></section>
+    <section class="panel" id="endpoints"></section>
+    <section class="panel" id="schemas"></section>
+  </main>
+  <footer>WebMCP: when opened in a WebMCP-capable browser, <a href="/">DYMO Studio</a> exposes editor tools directly to browser agents and also publishes them on <code>window.DymoStudio</code>.</footer>
+  <script>
+  (function () {
+    'use strict';
+    const el = (tag, attrs, text) => {
+      const node = document.createElement(tag);
+      if (attrs) for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+      if (text != null) node.textContent = text;
+      return node;
+    };
+    const $ = (id) => document.getElementById(id);
+    const methodClass = (method) => method.toLowerCase();
+    const schemaLabel = (schema) => {
+      if (!schema) return '—';
+      if (schema.$ref) return schema.$ref.split('/').pop();
+      if (schema.type === 'array') return `${schemaLabel(schema.items)}[]`;
+      if (schema.oneOf) return schema.oneOf.map((s) => s.const != null ? JSON.stringify(s.const) : schemaLabel(s)).join(' | ');
+      return schema.type || 'object';
+    };
+    const appendRows = (parent, rows) => {
+      for (const [key, value] of rows) {
+        if (value == null || value === '') continue;
+        const row = el('div', { class: 'kv' });
+        row.appendChild(el('strong', null, key));
+        row.appendChild(el('span', null, String(value)));
+        parent.appendChild(row);
+      }
+    };
+    async function load() {
+      const spec = await (await fetch('/openapi.json')).json();
+      const overview = $('overview');
+      overview.appendChild(el('h2', null, spec.info.title + ' · ' + spec.info.version));
+      overview.appendChild(el('p', { class: 'muted' }, spec.info.description));
+      const rawServer = (spec.servers && spec.servers[0] && spec.servers[0].url) || '/';
+      const server = new URL(rawServer, window.location.href).href.replace(/\/$/, '');
+      overview.appendChild(el('p', { class: 'muted' }, 'Base URL: ' + server));
+      const auth = spec.components && spec.components.securitySchemes && spec.components.securitySchemes.bearerAuth;
+      if (auth) {
+        overview.appendChild(el('h2', null, 'Authentication'));
+        overview.appendChild(el('p', { class: 'muted' }, auth.description));
+        overview.appendChild(el('pre', null, 'curl -H "Authorization: Bearer $DYMO_API_TOKEN" \\\n  ' + server + '/api/printer/status'));
+      }
+      const endpoints = $('endpoints');
+      endpoints.appendChild(el('h2', null, 'Endpoints'));
+      const byTag = new Map();
+      for (const [path, methods] of Object.entries(spec.paths)) {
+        for (const [method, op] of Object.entries(methods)) {
+          if (method === 'parameters') continue;
+          const tag = (op.tags && op.tags[0]) || 'Other';
+          if (!byTag.has(tag)) byTag.set(tag, []);
+          byTag.get(tag).push({ path, method, op, pathParams: methods.parameters });
+        }
+      }
+      for (const [tag, list] of byTag.entries()) {
+        endpoints.appendChild(el('h3', null, tag));
+        for (const { path, method, op, pathParams } of list) {
+          const details = el('details', { class: 'endpoint' });
+          const summary = el('summary');
+          summary.appendChild(el('span', { class: 'method ' + methodClass(method) }, method.toUpperCase()));
+          summary.appendChild(el('span', { class: 'path' }, path));
+          summary.appendChild(el('span', { class: 'summary' }, '— ' + (op.summary || '')));
+          details.appendChild(summary);
+          const body = el('div', { class: 'body' });
+          if (op.description) body.appendChild(el('p', { class: 'muted' }, op.description));
+          const params = (pathParams || []).concat(op.parameters || []).map((p) => {
+            if (p && p.$ref) return spec.components.parameters[p.$ref.split('/').pop()] || p;
+            return p;
+          });
+          if (params.length) {
+            body.appendChild(el('h4', null, 'Parameters'));
+            for (const p of params) {
+              body.appendChild(el('div', { class: 'kv' }, null));
+              const row = body.lastChild;
+              row.appendChild(el('strong', null, p.name + ' (' + p.in + ')'));
+              row.appendChild(el('span', null, (p.description || '') + ' · ' + schemaLabel(p.schema)));
+            }
+          }
+          const req = op.requestBody && op.requestBody.content && op.requestBody.content['application/json'];
+          if (req) {
+            body.appendChild(el('h4', null, 'Request body'));
+            body.appendChild(el('p', null, 'application/json · ' + schemaLabel(req.schema)));
+            if (req.example) body.appendChild(el('pre', null, JSON.stringify(req.example, null, 2)));
+          }
+          if (op.responses) {
+            body.appendChild(el('h4', null, 'Responses'));
+            for (const [status, res] of Object.entries(op.responses)) {
+              let desc = res.description || '';
+              if (res.$ref) {
+                const ref = spec.components.responses[res.$ref.split('/').pop()];
+                desc = ref && ref.description ? ref.description : desc;
+              }
+              const media = res.content && Object.values(res.content)[0];
+              const schema = media && media.schema ? schemaLabel(media.schema) : '';
+              body.appendChild(el('div', { class: 'kv' }, null));
+              body.lastChild.appendChild(el('strong', null, status));
+              body.lastChild.appendChild(el('span', null, desc + (schema ? ' · ' + schema : '')));
+            }
+          }
+          let curl = 'curl -X ' + method.toUpperCase() + ' ' + server + path;
+          if (req) curl += ' \\\n  -H "Content-Type: application/json" -d @body.json';
+          body.appendChild(el('h4', null, 'Example'));
+          body.appendChild(el('pre', null, curl));
+          details.appendChild(body);
+          endpoints.appendChild(details);
+        }
+      }
+      const schemasRoot = $('schemas');
+      schemasRoot.appendChild(el('h2', null, 'Schemas'));
+      const schemas = (spec.components && spec.components.schemas) || {};
+      for (const [name, schema] of Object.entries(schemas)) {
+        const card = el('div', { class: 'schema-card' });
+        card.appendChild(el('h4', null, name + ' · ' + schemaLabel(schema)));
+        if (schema.description) card.appendChild(el('p', { class: 'muted' }, schema.description));
+        if (schema.required) card.appendChild(el('p', { class: 'muted' }, 'Required: ' + schema.required.join(', ')));
+        if (schema.properties) {
+          const table = el('table', { class: 'schema-table' });
+          const head = el('tr');
+          for (const h of ['Property', 'Type', 'Description']) head.appendChild(el('th', null, h));
+          table.appendChild(head);
+          const required = new Set(schema.required || []);
+          for (const [prop, ps] of Object.entries(schema.properties)) {
+            const row = el('tr');
+            row.appendChild(el('td', null, prop + (required.has(prop) ? ' *' : '')));
+            row.appendChild(el('td', null, schemaLabel(ps) + (ps.enum ? ' (' + ps.enum.join(' | ') + ')' : '')));
+            row.appendChild(el('td', null, ps.description || ''));
+            table.appendChild(row);
+          }
+          card.appendChild(table);
+        }
+        schemasRoot.appendChild(card);
+      }
+    }
+    load().catch((err) => {
+      $('endpoints').appendChild(el('p', { class: 'error' }, 'Could not load OpenAPI document: ' + err.message));
+    });
+  })();
+  </script>
+</body>
+</html>

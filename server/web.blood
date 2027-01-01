@@ -237,6 +237,11 @@ pub layer WebApp(move web_dir: str, move api_token: str): http.App needs { Backe
         b.add(http.Method.Get, "/ui.js", 28)?
         b.add(http.Method.Get, "/api.js", 29)?
         b.add(http.Method.Get, "/draft.js", 30)?
+        b.add(http.Method.Get, "/webmcp.js", 31)?
+        b.add(http.Method.Get, "/openapi.json", 32)?
+        b.add(http.Method.Get, "/docs", 33)?
+        b.add(http.Method.Get, "/api-docs.html", 34)?
+        b.add(http.Method.Get, "/api/openapi.json", 35)?
         b.add(http.Method.Get, "/api/config", 4)?
         b.add(http.Method.Get, "/api/printer/status", 5)?
         b.add(http.Method.Get, "/api/labels", 6)?
@@ -313,6 +318,11 @@ priv fn dispatch(web_dir: str, mut req: http.Request) -> http.Response needs { B
             28 => serve_static(web_dir, "ui.js", req),
             29 => serve_static(web_dir, "api.js", req),
             30 => serve_static(web_dir, "draft.js", req),
+            31 => serve_static(web_dir, "webmcp.js", req),
+            32 => serve_static(web_dir, "openapi.json", req),
+            33 => serve_static(web_dir, "api-docs.html", req),
+            34 => serve_static(web_dir, "api-docs.html", req),
+            35 => serve_static(web_dir, "openapi.json", req),
             4 => http.Response.json(200, MediaConfig {}),
             5 => http.Response.json(200, Backend.printer_status()),
             6 => list_labels_resp(),
