@@ -42,7 +42,7 @@ The same app switches to a touch layout at or below 1024 px:
   <img src="docs/images/ui-mobile-edit.png" alt="DYMO Studio mobile inspector sheet" width="220">
   <img src="docs/images/ui-mobile-printer.png" alt="DYMO Studio mobile printer status sheet" width="220">
 </p>
-<p align="center"><sub>Phone/tablet layout: editor, slide-up inspector and printer dashboard.</sub></p>
+<p align="center"><sub>Phone/tablet layout: compact touch editor, collapsible tools/inspector sheet and printer dashboard.</sub></p>
 
 ## Template gallery
 
@@ -179,8 +179,9 @@ blood run dymo.main -- print "HELLO"
   `Ctrl+Shift+Z`/`Ctrl+Y`), arrow-key nudge, `Ctrl+D` duplicate, `Ctrl+S` save.
   Drop image files directly onto the canvas. Properties panel edits text/font/
   size/alignment/wrap width, shape stroke/fill/radius, rotation, geometry, and
-  QR content (Wi-Fi password can be revealed). Zoom selector (Fit/100/150/200%)
-  with scrollable canvas. Unsaved changes prompt before New/Load/unload; invalid
+  QR content (Wi-Fi password can be revealed). Zoom controls (Fit/100/150/200,
+  custom percentages, pinch and −/+ buttons) with scrollable canvas. Unsaved
+  changes prompt before New/Load/unload; invalid
   QR or images or text extending outside the label block printing with a clear
   message.
 - **Editing tools** — multi-select with Shift/Ctrl-click or Shift-drag marquee;
@@ -225,12 +226,12 @@ blood run dymo.main -- print "HELLO"
   a cached badge.
 - **Phone and tablet layout** — at or below 1024 px the editor switches to a
   touch workspace with a bottom navigation bar, collapsible slide-up sheets,
-  larger screen-space selection handles, a compact toolbar, tap-to-place from
-  the palette (image opens Photos/Files), on-screen nudge controls, two-finger
-  pinch zoom plus +/- buttons, long-press context menu, keyboard/desktop
-  clipboard image paste,
-  larger touch targets and drag-to-pan canvas scrolling. Desktop keeps the
-  three-column layout.
+  larger screen-space selection handles, a compact toolbar with secondary tools
+  in the Edit sheet, tap-to-place from the palette (tap Image, then tap the
+  label to pick from Photos/Files), on-screen nudge controls, two-finger pinch
+  zoom plus −/+ buttons, long-press context menu, clipboard image paste on
+  keyboard/desktop, larger touch targets and drag-to-pan canvas scrolling.
+  Desktop keeps the three-column layout.
 
 ## Logging and diagnostics
 
