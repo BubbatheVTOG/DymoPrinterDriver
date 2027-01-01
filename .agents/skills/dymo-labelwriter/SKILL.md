@@ -91,6 +91,6 @@ Static companion checks: `for f in web/*.js; do node --check "$f" || exit 1; don
 
 ## Agent interfaces
 
-- `web/webmcp.js` registers structured browser-agent tools via `window.toolManager` (new shape) or `document/navigator.modelContext` (Chrome early preview). All tools call the shared `window.DymoStudio` service boundary so the visible UI stays in sync.
+- `web/webmcp.js` registers structured browser-agent tools via `window.toolManager` (new shape) or `document/navigator.modelContext` (Chrome early preview). All tools call the shared `window.DymoStudio` service boundary so the visible UI stays in sync. Tools cover read/export (`get_editor_state`, `get_design`, `export_label`, `get_label_preview`, `list_media`, `get_job`, `wait_for_job`), editing (`add_element`, `add_elements`, `repeat_elements`, `distribute_elements`, `set_image`, `update_element`, `arrange_elements`, `history`), saved labels (`update_saved_label`, `rename_saved_label`), and print/queue actions.
 - `web/openapi.json` is the HTTP API contract; `/docs` serves the self-contained API docs page. Add new API routes to both the spec/docs and `server/web_tests.blood`. See the `dymo-api-docs` skill for the full update checklist.
-- Consequential tools (print/delete/new/apply template) use WebMCP annotations and/or user confirmation; read-only tools use `readOnlyHint` / `effectHint: none`.
+- Consequential tools use WebMCP annotations (`effectHint: consequential` / `consequentialHint`) and **never** open in-page `window.confirm()` dialogs; the host confirms from annotations. UI handlers keep their own confirmations, while `Studio`/`DymoWebMCP` paths pass `skipConfirm` or use direct service helpers. Read-only tools use `readOnlyHint` / `effectHint: none`.

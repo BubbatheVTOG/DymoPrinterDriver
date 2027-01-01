@@ -59,23 +59,29 @@ The same app switches to a touch layout at or below 1024 px:
   degrades cleanly and still exposes the same API as `window.DymoStudio` and
   `window.DymoWebMCP.invoke`.
   Tools cover the full editor workflow:
-  - **Read/inspect:** `get_editor_state`, `get_design`, `get_label_preview` (current, saved
-    label id or arbitrary design), `list_templates`, `list_saved_labels`, `get_saved_label`,
-    `get_printer_status`, `list_jobs`.
+  - **Read/inspect:** `get_editor_state` (includes undo/redo availability), `get_design`,
+    `get_label_preview` (current, saved label id or arbitrary design), `export_label`
+    (print-ready PNG at full resolution or design JSON), `list_templates`, `list_media`
+    (presets, SKU media, printable dimensions and template compatibility),
+    `list_saved_labels`, `get_saved_label`, `get_printer_status` (optional live refresh),
+    `list_jobs`, `get_job`, `wait_for_job`.
   - **Design/edit:** `set_design`, `set_label_properties`, `set_media_lock`, `add_element`,
-    `update_element`, `remove_elements`, `select_elements`, `arrange_elements` (duplicate,
-    align, group/ungroup, rotate, bring front/send back), `history` (undo/redo),
-    `apply_template`.
-  - **Persistence/print/queue:** `save_label`, `load_label`, `delete_label`, `new_label`,
-    `print_label` (current/saved/test), `manage_job` (cancel/retry/reprint/delete),
-    `clear_finished_jobs`, `set_view`.
+    `add_elements` (batch with one undo step), `repeat_elements` (nx × ny grid tiling),
+    `distribute_elements` (equal spacing or fixed gap), `set_image` (URL/base64 with
+    contain/cover/fill), `update_element`, `remove_elements`, `select_elements`,
+    `arrange_elements` (duplicate, align, group/ungroup, rotate, bring front/send back),
+    `history` (undo/redo), `apply_template`.
+  - **Persistence/print/queue:** `save_label`, `update_saved_label`, `rename_saved_label`,
+    `load_label`, `delete_label`, `new_label`, `print_label` (current/saved/test),
+    `manage_job` (cancel/retry/reprint/delete), `clear_finished_jobs`, `set_view`.
   Each tool has an explicit JSON Schema and read-only, modifies or consequential safety
-  annotations (plus confirmation dialogs for consequential operations). All tools call the
-  shared `window.DymoStudio` service boundary so agent actions stay synchronized with the
-  visible UI, validation, undo history and autosave. The tool surface is progressive
-  enhancement: Chromium-based browsers currently gate WebMCP behind an origin trial/flag
-  (Chrome 146+ with `#enable-webmcp-testing` for local development); `window.DymoStudio` and
-  `window.DymoWebMCP.invoke(name, args)` work in any modern browser.
+  annotations. Consequential tools rely on the host's confirmation via those annotations and
+  do not open in-page `window.confirm()` dialogs, so headless/batch agents work reliably.
+  All tools call the shared `window.DymoStudio` service boundary so agent actions stay
+  synchronized with the visible UI, validation, undo history and autosave. The tool surface is
+  progressive enhancement: Chromium-based browsers currently gate WebMCP behind an origin
+  trial/flag (Chrome 146+ with `#enable-webmcp-testing` for local development);
+  `window.DymoStudio` and `window.DymoWebMCP.invoke(name, args)` work in any modern browser.
 - **HTTP API / OpenAPI** — while the server is running, open
   `http://localhost:8080/docs` for the self-contained API reference or
   `http://localhost:8080/openapi.json` (also `/api/openapi.json`) for the raw OpenAPI 3.1

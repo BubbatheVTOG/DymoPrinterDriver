@@ -76,6 +76,7 @@
       e.w = Number(e.w) || 180; e.h = Number(e.h) || 120;
       e.data = typeof e.data === 'string' && isSafeImageDataUrl(e.data) ? e.data : '';
       e.name = typeof e.name === 'string' && e.name ? e.name : 'Image';
+      e.fit = ['contain', 'cover', 'fill'].includes(e.fit) ? e.fit : 'fill';
     } else {
       e.x = Number(e.x) || 0; e.y = Number(e.y) || 0;
       e.w = Number(e.w) || 160; e.h = Number(e.h) || 90;
@@ -115,6 +116,10 @@
     const key = String(sku || '').trim();
     const media = SKU_MEDIA[key];
     return media ? { sku: key, ...media } : null;
+  }
+
+  function mediaCatalog() {
+    return Object.entries(SKU_MEDIA).map(([sku, media]) => ({ sku, ...media }));
   }
 
   function sizesCompatible(a, b) {
@@ -267,6 +272,7 @@
     cloneElement,
     cloneElements,
     mediaForSku,
+    mediaCatalog,
     sizesCompatible,
     fitDesignToSize,
     fitToPrintableArea,

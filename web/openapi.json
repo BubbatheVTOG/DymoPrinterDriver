@@ -828,7 +828,7 @@
       },
       "DesignElement": {
         "type": "object",
-        "description": "One of: text, rect, ellipse, line, image, qr. Text and lines use x/y/x1/y1/x2/y2 in canvas pixels; image data is a base64 data URL.",
+        "description": "One of: text, rect, ellipse, line, image, qr. Text and lines use x/y/x1/y1/x2/y2 in canvas pixels; image data is a base64 data URL and fit controls contain/cover/fill.",
         "properties": {
           "id": {
             "type": "string"
@@ -942,6 +942,15 @@
           },
           "name": {
             "type": "string"
+          },
+          "fit": {
+            "type": "string",
+            "enum": [
+              "contain",
+              "cover",
+              "fill"
+            ],
+            "description": "Image fit inside its element box (image elements only)."
           }
         },
         "required": [

@@ -3,9 +3,9 @@
   'use strict';
 
   const {
-    PX_PER_MM, FONTS, clamp, uid, mmToPx, leadingDeadzonePx, safeMarginMm, blankDesign,
+    PX_PER_MM, FONTS, clamp, uid, mmToPx, leadingDeadzonePx, LEADING_DEADZONE_MM, safeMarginMm, blankDesign,
     designDims, isSafeImageDataUrl, normalizeElement, sanitizeDesign, cloneElement, cloneElements,
-    mediaForSku, sizesCompatible, fitDesignToSize,
+    mediaForSku, mediaCatalog, sizesCompatible, fitDesignToSize,
   } = window.DymoModel;
   const Geometry = window.DymoGeometry;
   const Templates = window.DymoTemplates;
@@ -509,6 +509,26 @@
     c.translate(-center.x, -center.y);
   }
 
+  function drawImageFit(c, img, el) {
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    if (!nw || !nh) return;
+    const fit = el.fit || 'fill';
+    if (fit === 'contain') {
+      const scale = Math.min(el.w / nw, el.h / nh);
+      const w = nw * scale;
+      const h = nh * scale;
+      c.drawImage(img, el.x + (el.w - w) / 2, el.y + (el.h - h) / 2, w, h);
+    } else if (fit === 'cover') {
+      const scale = Math.max(el.w / nw, el.h / nh);
+      const sw = el.w / scale;
+      const sh = el.h / scale;
+      c.drawImage(img, (nw - sw) / 2, (nh - sh) / 2, sw, sh, el.x, el.y, el.w, el.h);
+    } else {
+      c.drawImage(img, el.x, el.y, el.w, el.h);
+    }
+  }
+
   function drawElement(c, el) {
     c.save();
     rotateContext(c, el);
@@ -548,7 +568,7 @@
     } else if (el.type === 'image') {
       const img = ensureImage(el.data);
       if (img && img.complete && img.naturalWidth > 0) {
-        c.drawImage(img, el.x, el.y, el.w, el.h);
+        drawImageFit(c, img, el);
       } else {
         c.fillStyle = '#f3f4f6';
         c.fillRect(el.x, el.y, el.w, el.h);
@@ -1998,6 +2018,7 @@
         fieldComponent('Width', 'w', el.w, { min: 4, step: 1 }),
         fieldComponent('Height', 'h', el.h, { min: 4, step: 1 }),
       ]));
+      nodes.push(fieldComponent('Fit', 'fit', el.fit || 'fill', { type: 'select', options: [['fill', 'Fill'], ['contain', 'Contain'], ['cover', 'Cover']] }));
       nodes.push(button('Replace image…', { class: 'btn btn-subtle full-width', 'data-action': 'replace-image' }));
     } else {
       nodes.push(grid('field-grid two', [
@@ -2177,6 +2198,7 @@
       el.h = el.w;
       return;
     }
+    if (prop === 'fit' && el.type === 'image') value = ['contain', 'cover', 'fill'].includes(value) ? value : 'fill';
     if (prop === 'fontSize') value = clamp(value || 8, 8, 400);
     if (prop === 'strokeWidth') value = clamp(value || 0, 0, 100);
     if (prop === 'radius') value = clamp(value || 0, 0, 500);
@@ -2378,9 +2400,10 @@
     return saved;
   }
 
-  async function loadLabel(id) {
+  async function loadLabel(id, options = {}) {
+    const skipConfirm = !!(options && options.skipConfirm);
     state.lastActionError = '';
-    if (state.dirty && !window.confirm('Discard unsaved changes and load this label?')) {
+    if (!skipConfirm && state.dirty && !window.confirm('Discard unsaved changes and load this label?')) {
       state.lastActionError = 'Load canceled by user';
       return false;
     }
@@ -2393,10 +2416,12 @@
           design = fitDesignToSize(source, state.printerMedia.width_mm, state.printerMedia.length_mm);
         } else {
           const media = state.printerMedia;
-          const msg = `Loaded label is ${fmtNumber(source.length_mm)} × ${fmtNumber(source.width_mm)} mm, but printer media is ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm. Unlock label size and load it anyway?`;
-          if (!window.confirm(msg)) {
-            state.lastActionError = 'Load canceled by user';
-            return false;
+          if (!skipConfirm) {
+            const msg = `Loaded label is ${fmtNumber(source.length_mm)} × ${fmtNumber(source.width_mm)} mm, but printer media is ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm. Unlock label size and load it anyway?`;
+            if (!window.confirm(msg)) {
+              state.lastActionError = 'Load canceled by user';
+              return false;
+            }
           }
           state.mediaLocked = false;
           updateMediaLockUI();
@@ -2433,11 +2458,12 @@
     return true;
   }
 
-  async function deleteLabel(id) {
+  async function deleteLabel(id, options = {}) {
+    const skipConfirm = !!(options && options.skipConfirm);
     state.lastActionError = '';
     const meta = state.labels.find((l) => l.id === id);
     if (!meta) { state.lastActionError = `Saved label #${id} was not found`; return false; }
-    if (!window.confirm(`Delete saved label "${meta.name}"?`)) {
+    if (!skipConfirm && !window.confirm(`Delete saved label "${meta.name}"?`)) {
       state.lastActionError = 'Delete canceled by user';
       return false;
     }
@@ -2711,7 +2737,8 @@
     );
   }
 
-  async function handleJobAction(action, id) {
+  async function handleJobAction(action, id, options = {}) {
+    const skipConfirm = !!(options && options.skipConfirm);
     const busyKey = `${action}:${id}`;
     if (state.busy.job === busyKey) return false;
     state.lastActionError = '';
@@ -2728,7 +2755,7 @@
         result = await api('POST', `/api/jobs/${id}/reprint`);
         toast(`Reprint queued as job #${result.id}`, 'success');
       } else if (action === 'delete') {
-        if (!window.confirm(`Delete job #${id} from history?`)) {
+        if (!skipConfirm && !window.confirm(`Delete job #${id} from history?`)) {
           state.lastActionError = 'Delete canceled by user';
           state.busy.job = '';
           return false;
@@ -2748,9 +2775,10 @@
     }
   }
 
-  async function clearFinishedJobs() {
+  async function clearFinishedJobs(options = {}) {
+    const skipConfirm = !!(options && options.skipConfirm);
     state.lastActionError = '';
-    if (!window.confirm('Clear all finished/failed/canceled jobs from history?')) {
+    if (!skipConfirm && !window.confirm('Clear all finished/failed/canceled jobs from history?')) {
       state.lastActionError = 'Clear canceled by user';
       return null;
     }
@@ -2946,18 +2974,19 @@
     populateTemplates();
   }
 
-  function toggleMediaSizeLock() {
-    if (!state.printerMedia) return;
+  function toggleMediaSizeLock(options = {}) {
+    const skipConfirm = !!(options && options.skipConfirm);
+    if (!state.printerMedia) return false;
     const media = state.printerMedia;
     if (state.mediaLocked) {
       state.mediaLocked = false;
       updateMediaLockUI();
       populateTemplates();
       toast('Label size unlocked');
-      return;
+      return true;
     }
     const changesSize = Math.abs(Number(state.design.width_mm) - Number(media.width_mm)) > 0.01 || Math.abs(Number(state.design.length_mm) - Number(media.length_mm)) > 0.01;
-    if (changesSize && !window.confirm(`Lock label size to printer media ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm and fit the current design?`)) return;
+    if (changesSize && !skipConfirm && !window.confirm(`Lock label size to printer media ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm and fit the current design?`)) return false;
     state.mediaLocked = true;
     if (changesSize) {
       const before = snapshotDesign();
@@ -2973,6 +3002,7 @@
     updateMediaLockUI();
     populateTemplates();
     toast(`Label size locked to printer media (${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm)`);
+    return true;
   }
 
   function syncSizeControls() {
@@ -3127,21 +3157,24 @@
     scheduleAutosave();
   }
 
-  function applyTemplate(id) {
+  function applyTemplate(id, options = {}) {
+    const skipConfirm = !!(options && options.skipConfirm);
     const reference = templateReferenceSize();
     const compatible = Templates.isCompatible(id, reference);
     const natural = Templates.build(id);
     if (!natural) return false;
-    if (state.dirty && !window.confirm('Discard unsaved changes and apply this template?')) return false;
+    if (!skipConfirm && state.dirty && !window.confirm('Discard unsaved changes and apply this template?')) return false;
     const naturalSizeChanged = Number(natural.width_mm) !== Number(state.design.width_mm) || Number(natural.length_mm) !== Number(state.design.length_mm);
-    if (!state.dirty && (state.labelId != null || (!compatible && naturalSizeChanged))) {
+    if (!skipConfirm && !state.dirty && (state.labelId != null || (!compatible && naturalSizeChanged))) {
       const msg = `Apply template "${natural.name}" (${fmtNumber(natural.length_mm)} × ${fmtNumber(natural.width_mm)} mm)? It will be a new unsaved label.`;
       if (!window.confirm(msg)) return false;
     }
     if (!compatible && state.mediaLocked && state.printerMedia) {
       const media = state.printerMedia;
-      const msg = `Template "${natural.name}" needs ${fmtNumber(natural.length_mm)} × ${fmtNumber(natural.width_mm)} mm, but printer media is ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm. Unlock label size and apply it anyway?`;
-      if (!window.confirm(msg)) return false;
+      if (!skipConfirm) {
+        const msg = `Template "${natural.name}" needs ${fmtNumber(natural.length_mm)} × ${fmtNumber(natural.width_mm)} mm, but printer media is ${fmtNumber(media.length_mm)} × ${fmtNumber(media.width_mm)} mm. Unlock label size and apply it anyway?`;
+        if (!window.confirm(msg)) return false;
+      }
       state.mediaLocked = false;
       updateMediaLockUI();
     }
@@ -3913,6 +3946,8 @@
       length_mm: Number(state.design.length_mm),
       element_count: state.design.elements.length,
       selected_ids: [...state.selectedIds],
+      can_undo: state.undo.length > 0,
+      can_redo: state.redo.length > 0,
       media_locked: state.mediaLocked,
       printer_media: state.printerMedia ? {
         sku: state.printerMedia.sku,
@@ -3961,8 +3996,8 @@
     return unique.map(agentElement);
   }
 
-  async function createAgentElement(input) {
-    if (!input || typeof input !== 'object') throw new Error('element must be an object');
+  async function buildAgentElement(input, reservedIds = new Set()) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('element must be an object');
     const type = input.type;
     if (!['text', 'rect', 'ellipse', 'line', 'image', 'qr'].includes(type)) {
       throw new Error('type must be one of text, rect, ellipse, line, image, qr');
@@ -3970,8 +4005,12 @@
     const dims = designDims(state.design);
     const data = cloneElement(input);
     delete data.type;
-    if (data.id != null && state.design.elements.some((el) => el.id === String(data.id))) {
-      throw new Error(`Element id "${data.id}" already exists`);
+    if (data.id != null) {
+      const requestedId = String(data.id);
+      if (reservedIds.has(requestedId) || state.design.elements.some((el) => el.id === requestedId)) {
+        throw new Error(`Element id "${data.id}" already exists`);
+      }
+      data.id = requestedId;
     }
     let el;
     if (type === 'text') {
@@ -4018,19 +4057,138 @@
       data.h = h;
       el = normalizeElement({ ...data, id: data.id || uid(), type });
     }
-    if (data.x != null) el.x = Number(data.x);
-    if (data.y != null) el.y = Number(data.y);
+    if (data.x != null) {
+      const x = Number(data.x);
+      if (!Number.isFinite(x)) throw new Error('x must be a finite number');
+      el.x = x;
+    }
+    if (data.y != null) {
+      const y = Number(data.y);
+      if (!Number.isFinite(y)) throw new Error('y must be a finite number');
+      el.y = y;
+    }
     if (el.type !== 'line') {
       const b = elementBounds(el);
       if (data.x == null) el.x = Math.round((dims.w - b.w) / 2);
       if (data.y == null) el.y = Math.round((dims.h - b.h) / 2);
     }
+    return el;
+  }
+
+  async function createAgentElement(input) {
+    const el = await buildAgentElement(input);
     const before = snapshotDesign();
     state.design.elements.push(el);
     setSelectedIds([el.id]);
     pushUndo(before);
     refreshEditor();
     return { id: el.id, element: cloneElement(el), state: agentSummary() };
+  }
+
+  async function createAgentElements(inputs) {
+    if (!Array.isArray(inputs) || !inputs.length) throw new Error('elements must be a non-empty array');
+    if (inputs.length > 500) throw new Error('elements batch cannot exceed 500 items');
+    const reserved = new Set();
+    const elements = [];
+    for (const input of inputs) {
+      const el = await buildAgentElement(input, reserved);
+      reserved.add(el.id);
+      elements.push(el);
+    }
+    const before = snapshotDesign();
+    state.design.elements.push(...elements);
+    setSelectedIds(elements.map((el) => el.id));
+    pushUndo(before);
+    refreshEditor();
+    return { ids: elements.map((el) => el.id), elements: elements.map(cloneElement), state: agentSummary() };
+  }
+
+  function repeatAgentElements(input) {
+    if (!input || typeof input !== 'object') throw new Error('repeat options must be an object');
+    const nx = Number(input.nx);
+    const ny = Number(input.ny);
+    if (!Number.isInteger(nx) || nx < 1 || nx > 200 || !Number.isInteger(ny) || ny < 1 || ny > 200) {
+      throw new Error('nx and ny must be integers between 1 and 200');
+    }
+    const total = nx * ny;
+    if (total < 2) throw new Error('nx * ny must be at least 2');
+    const list = resolveAgentIds(input.ids, true);
+    const locked = list.filter((el) => el.locked);
+    if (locked.length) throw new Error(`Locked elements cannot be repeated: ${locked.map((el) => el.id).join(', ')}`);
+    if (total > 1000 || total * list.length > 2000) throw new Error('Repeated pattern would create too many elements (max 2000 total)');
+    const bounds = list.map((el) => elementAABB(el));
+    const maxW = Math.max(...bounds.map((b) => b.w));
+    const maxH = Math.max(...bounds.map((b) => b.h));
+    const dx = input.dx == null ? maxW + 12 : Number(input.dx);
+    const dy = input.dy == null ? maxH + 12 : Number(input.dy);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error('dx and dy must be finite numbers');
+    const before = snapshotDesign();
+    const copies = [];
+    const cellGroups = new Map();
+    for (const source of list) {
+      for (let stepY = 0; stepY < ny; stepY += 1) {
+        for (let stepX = 0; stepX < nx; stepX += 1) {
+          if (stepX === 0 && stepY === 0) continue;
+          const copy = cloneElements([source], { dx: stepX * dx, dy: stepY * dy, remapGroups: false })[0];
+          copy.visible = source.visible !== false;
+          if (source.groupId) {
+            const key = `${stepX},${stepY}:${source.groupId}`;
+            if (!cellGroups.has(key)) cellGroups.set(key, uid('g'));
+            copy.groupId = cellGroups.get(key);
+          } else if (copy.groupId) {
+            delete copy.groupId;
+          }
+          copies.push(copy);
+        }
+      }
+    }
+    state.design.elements.push(...copies);
+    setSelectedIds(copies.map((el) => el.id));
+    pushUndo(before);
+    refreshEditor();
+    return { ids: copies.map((el) => el.id), created: copies.length, nx, ny, dx, dy, state: agentSummary() };
+  }
+
+  function distributeAgentElements(input) {
+    if (!input || typeof input !== 'object') throw new Error('distribute options must be an object');
+    const axis = input.axis;
+    if (axis !== 'horizontal' && axis !== 'vertical') throw new Error('axis must be horizontal or vertical');
+    const requestedGap = input.gap == null ? null : Number(input.gap);
+    if (requestedGap != null && (!Number.isFinite(requestedGap) || requestedGap < 0)) throw new Error('gap must be a non-negative number');
+    const list = resolveAgentIds(input.ids, true);
+    const locked = list.filter((el) => el.locked);
+    if (locked.length) throw new Error(`Locked elements cannot be distributed: ${locked.map((el) => el.id).join(', ')}`);
+    if (list.length < 2) throw new Error('Distribution needs at least two elements');
+    const items = list.map((el) => {
+      const b = elementAABB(el);
+      return { el, pos: axis === 'horizontal' ? b.x : b.y, size: axis === 'horizontal' ? b.w : b.h, b };
+    }).sort((a, b) => a.pos - b.pos
+      || (axis === 'horizontal' ? a.b.y - b.b.y : a.b.x - b.b.x)
+      || String(a.el.id).localeCompare(String(b.el.id)));
+    const spanStart = items[0].pos;
+    const spanEnd = Math.max(...items.map((item) => item.pos + item.size));
+    const totalSize = items.reduce((sum, item) => sum + item.size, 0);
+    const gap = requestedGap != null ? requestedGap : (spanEnd - spanStart - totalSize) / (items.length - 1);
+    const dims = designDims(state.design);
+    const moves = [];
+    let cursor = spanStart;
+    for (const item of items) {
+      const delta = cursor - item.pos;
+      const dx = axis === 'horizontal' ? delta : 0;
+      const dy = axis === 'vertical' ? delta : 0;
+      const nx = item.b.x + dx;
+      const ny = item.b.y + dy;
+      if (nx < -0.5 || ny < -0.5 || nx + item.b.w > dims.w + 0.5 || ny + item.b.h > dims.h + 0.5) {
+        throw new Error('Distribution with that gap exceeds label bounds');
+      }
+      moves.push({ el: item.el, dx: Math.round(dx), dy: Math.round(dy) });
+      cursor += item.size + gap;
+    }
+    const before = snapshotDesign();
+    for (const move of moves) Geometry.shiftElement(move.el, move.dx, move.dy);
+    pushUndo(before);
+    refreshEditor();
+    return { axis, gap: Math.round(gap * 1000) / 1000, ids: list.map((el) => el.id), state: agentSummary() };
   }
 
   function updateAgentElement(id, changes) {
@@ -4043,7 +4201,7 @@
     const allowed = new Set([
       'x', 'y', 'w', 'h', 'x1', 'y1', 'x2', 'y2', 'text', 'fontFamily', 'fontSize', 'bold',
       'italic', 'align', 'wrapWidth', 'strokeWidth', 'fill', 'radius', 'qrType', 'data', 'fields',
-      'ecl', 'rotation', 'visible', 'locked', 'groupId', 'name',
+      'ecl', 'rotation', 'visible', 'locked', 'groupId', 'name', 'fit',
     ]);
     const before = snapshotDesign();
     const candidate = cloneElement(el);
@@ -4057,6 +4215,10 @@
       } else if (key === 'data' && candidate.type === 'image') {
         if (!isSafeImageDataUrl(value)) throw new Error('image data must be a PNG/JPEG/WebP/GIF base64 data URL');
         candidate.data = value;
+      } else if (key === 'fit') {
+        if (candidate.type !== 'image') throw new Error('fit is only valid for image elements');
+        if (!['contain', 'cover', 'fill'].includes(value)) throw new Error('fit must be contain, cover or fill');
+        candidate.fit = value;
       } else if (key === 'groupId' && (value == null || value === '')) {
         delete candidate.groupId;
       } else {
@@ -4194,9 +4356,6 @@
 
   function setAgentDesign(raw) {
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.elements)) throw new Error('design must be an object with an elements array');
-    if ((state.design.elements.length || state.dirty) && !window.confirm('Replace the current label design?')) {
-      throw new Error('Design replacement canceled by user');
-    }
     let design = sanitizeDesign(raw);
     if (state.mediaLocked && state.printerMedia) {
       if (!sizesCompatible(design, state.printerMedia)) {
@@ -4230,8 +4389,7 @@
     if (!['cancel', 'retry', 'reprint', 'delete'].includes(action)) throw new Error('action must be cancel, retry, reprint or delete');
     const jobId = Number(id);
     if (!Number.isInteger(jobId) || jobId <= 0) throw new Error('id must be a positive integer');
-    if (action === 'reprint' && !window.confirm(`Queue a reprint of job #${jobId}?`)) throw new Error('Reprint canceled by user');
-    const result = await handleJobAction(action, jobId);
+    const result = await handleJobAction(action, jobId, { skipConfirm: true });
     if (!result) throw new Error(state.lastActionError || `Job #${jobId} ${action} failed or was canceled`);
     if (action === 'delete') return { deleted_id: jobId, action };
     return { action, job: result.job || null };
@@ -4258,10 +4416,12 @@
     return { state: agentSummary() };
   }
 
-  async function renderAgentPreview(maxWidthPx = 480, options = {}) {
+  async function resolveAgentDesign(options = {}) {
     let design;
     if (options.design) {
-      if (!options.design || !Array.isArray(options.design.elements)) throw new Error('design must be an object with an elements array');
+      if (!options.design || typeof options.design !== 'object' || !Array.isArray(options.design.elements)) {
+        throw new Error('design must be an object with an elements array');
+      }
       design = sanitizeDesign(options.design);
     } else if (options.label_id != null) {
       const labelId = Number(options.label_id);
@@ -4274,25 +4434,340 @@
     for (const el of design.elements) {
       if (el.type === 'image' && el.data && el.visible !== false) await waitForImage(el.data);
     }
+    return design;
+  }
+
+  function scaledCanvasPng(source, maxWidthPx) {
+    let out = source;
+    if (maxWidthPx != null && source.width > maxWidthPx) {
+      out = document.createElement('canvas');
+      const scale = maxWidthPx / source.width;
+      out.width = maxWidthPx;
+      out.height = Math.max(1, Math.round(source.height * scale));
+      const c = out.getContext('2d');
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(source, 0, 0, out.width, out.height);
+    }
+    return out;
+  }
+
+  async function renderAgentPreview(maxWidthPx, options = {}) {
+    const design = await resolveAgentDesign(options);
     const off = document.createElement('canvas');
     renderDesignToCanvas(off, design, false);
     const maxW = clamp(Number(maxWidthPx) || 480, 64, 1600);
-    let out = off;
-    if (off.width > maxW) {
-      out = document.createElement('canvas');
-      const scale = maxW / off.width;
-      out.width = maxW;
-      out.height = Math.max(1, Math.round(off.height * scale));
-      const c = out.getContext('2d');
-      c.imageSmoothingQuality = 'high';
-      c.drawImage(off, 0, 0, out.width, out.height);
-    }
+    const out = scaledCanvasPng(off, maxW);
     return {
       width_px: out.width,
       height_px: out.height,
       mime: 'image/png',
       data_url: out.toDataURL('image/png'),
     };
+  }
+
+  async function exportAgentLabel(options = {}) {
+    if (!options || typeof options !== 'object') throw new Error('export options must be an object');
+    const format = options.format;
+    if (format !== 'png' && format !== 'json') throw new Error('format must be png or json');
+    const design = await resolveAgentDesign(options);
+    const filename = IO.safeFilename(design.name, 'label');
+    if (format === 'json') {
+      return {
+        format: 'json',
+        filename: `${filename}.label.json`,
+        mime: 'application/json',
+        design,
+        json: JSON.stringify(design, null, 2),
+      };
+    }
+    await validateDesignForPrint(design);
+    const off = document.createElement('canvas');
+    renderDesignToCanvas(off, design, false);
+    const limit = options.max_width_px == null ? null : clamp(Number(options.max_width_px) || off.width, 64, 4000);
+    const out = scaledCanvasPng(off, limit);
+    return {
+      format: 'png',
+      filename: `${filename}.png`,
+      mime: 'image/png',
+      width_px: out.width,
+      height_px: out.height,
+      full_width_px: off.width,
+      full_height_px: off.height,
+      data_url: out.toDataURL('image/png'),
+    };
+  }
+
+  async function resolveAgentImageData(input, signal = null) {
+    if (typeof input.base64 === 'string' && input.base64.trim()) {
+      const raw = input.base64.trim();
+      const dataUrl = raw.startsWith('data:') ? raw : `data:${input.mime || 'image/png'};base64,${raw.replace(/\s+/g, '')}`;
+      if (!isSafeImageDataUrl(dataUrl)) throw new Error('base64 must encode PNG, JPEG, WebP or GIF image data');
+      return dataUrl;
+    }
+    if (typeof input.url === 'string' && input.url.trim()) {
+      const raw = input.url.trim();
+      if (isSafeImageDataUrl(raw)) return raw;
+      let parsed;
+      try { parsed = new URL(raw, window.location.href); } catch { throw new Error(`url is invalid: ${raw}`); }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('url must be http(s) or a PNG/JPEG/WebP/GIF base64 data URL');
+      }
+      const maxBytes = 10 * 1024 * 1024;
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 15000);
+      const onAbort = () => controller.abort();
+      if (signal) {
+        if (signal.aborted) {
+          clearTimeout(timer);
+          throw new DOMException('Tool execution aborted', 'AbortError');
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      try {
+        let response;
+        try { response = await fetch(parsed.href, { signal: controller.signal }); } catch (err) {
+          if (timedOut) throw new Error('image URL download timed out after 15s');
+          if (signal && signal.aborted) throw new DOMException('Tool execution aborted', 'AbortError');
+          throw new Error(`image URL could not be fetched (${err && err.message ? err.message : 'network error'})`);
+        }
+        if (!response.ok) throw new Error(`image URL returned HTTP ${response.status}`);
+        const declared = Number(response.headers.get('content-length') || 0);
+        if (Number.isFinite(declared) && declared > maxBytes) throw new Error('image URL exceeds the 10 MB download limit');
+        const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!/^image\/(png|jpeg|webp|gif)$/.test(contentType)) {
+          throw new Error(`image URL returned unsupported content type "${contentType || 'unknown'}"`);
+        }
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength > maxBytes) throw new Error('image URL exceeds the 10 MB download limit');
+        const reader = new FileReader();
+        const blob = new Blob([buffer], { type: contentType });
+        const dataUrl = await new Promise((resolve, reject) => {
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('could not read downloaded image data'));
+          reader.readAsDataURL(blob);
+        });
+        if (!isSafeImageDataUrl(dataUrl)) throw new Error('downloaded image is not a PNG/JPEG/WebP/GIF data URL');
+        return dataUrl;
+      } finally {
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener('abort', onAbort);
+      }
+    }
+    throw new Error('set_image requires url or base64');
+  }
+
+  async function setAgentImage(input, requestOptions = {}) {
+    if (!input || typeof input !== 'object') throw new Error('image options must be an object');
+    const data = await resolveAgentImageData(input, requestOptions && requestOptions.signal);
+    let img;
+    try { img = await waitForImage(data); } catch (err) { throw new Error(`image could not be decoded: ${err.message}`); }
+    const fit = input.fit == null ? null : input.fit;
+    if (fit != null && !['contain', 'cover', 'fill'].includes(fit)) throw new Error('fit must be contain, cover or fill');
+    const readDim = (key, min) => {
+      if (input[key] == null) return null;
+      const value = Number(input[key]);
+      if (!Number.isFinite(value) || (min != null && value < min)) throw new Error(min != null ? `${key} must be a number >= ${min}` : `${key} must be a finite number`);
+      return value;
+    };
+    const w = readDim('w', 4);
+    const h = readDim('h', 4);
+    const x = readDim('x', null);
+    const y = readDim('y', null);
+    if (input.id != null) {
+      const el = agentElement(String(input.id));
+      if (el.type !== 'image') throw new Error(`Element "${el.id}" is not an image element`);
+      if (el.locked) throw new Error(`Element "${el.id}" is locked; set locked:false first`);
+      const before = snapshotDesign();
+      const candidate = cloneElement(el);
+      candidate.data = data;
+      if (input.name != null) candidate.name = String(input.name);
+      candidate.fit = fit || candidate.fit || 'fill';
+      if (w != null) candidate.w = Math.max(4, Math.round(w));
+      if (h != null) candidate.h = Math.max(4, Math.round(h));
+      if (x != null) candidate.x = x;
+      if (y != null) candidate.y = y;
+      const normalized = normalizeElement(candidate);
+      for (const key of Object.keys(candidate)) delete candidate[key];
+      Object.assign(el, normalized);
+      pushUndo(before);
+      refreshEditor();
+      return { id: el.id, element: cloneElement(el), state: agentSummary() };
+    }
+    const dims = designDims(state.design);
+    let boxW = w;
+    let boxH = h;
+    if (boxW == null && boxH == null) {
+      const ratio = Math.min(dims.w * 0.55 / img.naturalWidth, dims.h * 0.72 / img.naturalHeight, 1);
+      boxW = Math.max(24, Math.round(img.naturalWidth * ratio));
+      boxH = Math.max(24, Math.round(img.naturalHeight * ratio));
+    } else if (boxW == null) {
+      boxW = Math.max(4, Math.round(boxH * img.naturalWidth / Math.max(1, img.naturalHeight)));
+    } else if (boxH == null) {
+      boxH = Math.max(4, Math.round(boxW * img.naturalHeight / Math.max(1, img.naturalWidth)));
+    }
+    const before = snapshotDesign();
+    const el = normalizeElement({
+      id: uid(),
+      type: 'image',
+      data,
+      name: input.name == null ? 'Image' : String(input.name),
+      fit: fit || 'contain',
+      w: Math.max(4, Math.round(boxW)),
+      h: Math.max(4, Math.round(boxH)),
+      x: x == null ? Math.round((dims.w - Math.round(boxW)) / 2) : x,
+      y: y == null ? Math.round((dims.h - Math.round(boxH)) / 2) : y,
+    });
+    if (state.design.elements.some((item) => item.id === el.id)) throw new Error(`Element id "${el.id}" already exists`);
+    state.design.elements.push(el);
+    setSelectedIds([el.id]);
+    pushUndo(before);
+    refreshEditor();
+    return { id: el.id, element: cloneElement(el), state: agentSummary() };
+  }
+
+  async function updateAgentSavedLabel(id, options = {}) {
+    const labelId = Number(id);
+    if (!Number.isInteger(labelId) || labelId <= 0) throw new Error('id must be a positive integer');
+    if (!options || typeof options !== 'object') throw new Error('update options must be an object');
+    const hasDesign = options.design != null;
+    const hasName = options.name != null;
+    if (!hasDesign && !hasName) throw new Error('provide design and/or name');
+    let design;
+    if (hasDesign) {
+      if (!options.design || typeof options.design !== 'object' || !Array.isArray(options.design.elements)) {
+        throw new Error('design must be an object with an elements array');
+      }
+      const designObj = { ...options.design };
+      if (!hasName && (!designObj.name || !String(designObj.name).trim())) {
+        let meta = state.labels.find((label) => label.id === labelId);
+        if (!meta) {
+          const existing = await api('GET', `/api/labels/${labelId}`);
+          const parsed = typeof existing === 'string' ? JSON.parse(existing) : existing;
+          if (parsed && parsed.name) meta = { name: parsed.name };
+        }
+        if (meta && meta.name) designObj.name = meta.name;
+      }
+      design = sanitizeDesign(designObj);
+    } else {
+      const raw = await api('GET', `/api/labels/${labelId}`);
+      design = sanitizeDesign(typeof raw === 'string' ? JSON.parse(raw) : raw);
+    }
+    if (hasName) {
+      const name = String(options.name).trim().slice(0, 200);
+      if (!name) throw new Error('name must be a non-empty string');
+      design.name = name;
+    }
+    const saved = await api('PUT', `/api/labels/${labelId}`, JSON.stringify(design));
+    await loadLabels();
+    if (state.labelId === labelId) {
+      if (hasDesign && !state.dirty) {
+        applyDesignReplacement(design);
+      } else {
+        if (hasName) {
+          state.design.name = design.name;
+          labelNameInput.value = design.name;
+        }
+        if (!state.dirty) state.savedSnapshot = snapshotDesign();
+        updateDirtyIndicator();
+      }
+    }
+    return { label: saved, design };
+  }
+
+  function listAgentMedia() {
+    const deadzone = leadingDeadzonePx();
+    const describe = (item) => ({
+      ...item,
+      width_px: mmToPx(item.width_mm),
+      length_px: mmToPx(item.length_mm),
+      printable_length_mm: Math.max(0, Number(item.length_mm) - LEADING_DEADZONE_MM),
+      printable_length_px: Math.max(0, mmToPx(item.length_mm) - deadzone),
+    });
+    const cfg = state.config;
+    return {
+      dpi: cfg.dpi || 300,
+      deadzone_mm: LEADING_DEADZONE_MM,
+      limits: {
+        min_width_mm: cfg.min_width_mm || 5,
+        max_width_mm: cfg.max_width_mm || 105,
+        min_length_mm: cfg.min_length_mm || 10,
+        max_length_mm: cfg.max_length_mm || 200,
+      },
+      current_media: state.printerMedia ? describe({ ...state.printerMedia }) : null,
+      printer_sku: state.printer && state.printer.sku ? String(state.printer.sku) : '',
+      presets: (cfg.presets || []).map(describe),
+      skus: mediaCatalog().map(describe),
+      templates: listAgentTemplates(),
+    };
+  }
+
+  async function fetchAgentJob(id) {
+    const jobId = Number(id);
+    if (!Number.isInteger(jobId) || jobId <= 0) throw new Error('id must be a positive integer');
+    const job = await api('GET', `/api/jobs/${jobId}`);
+    if (Array.isArray(state.jobs)) {
+      const index = state.jobs.findIndex((entry) => entry.id === job.id);
+      if (index >= 0) state.jobs[index] = job;
+      else state.jobs.unshift(job);
+      renderJobs();
+    }
+    return job;
+  }
+
+  async function waitForAgentJob(id, options = {}) {
+    const jobId = Number(id);
+    if (!Number.isInteger(jobId) || jobId <= 0) throw new Error('id must be a positive integer');
+    if (!options || typeof options !== 'object') throw new Error('wait options must be an object');
+    const timeoutMs = options.timeout_ms == null ? 30000 : Number(options.timeout_ms);
+    const intervalMs = options.interval_ms == null ? 500 : Number(options.interval_ms);
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 100 || timeoutMs > 120000) throw new Error('timeout_ms must be between 100 and 120000');
+    if (!Number.isFinite(intervalMs) || intervalMs < 100 || intervalMs > 5000) throw new Error('interval_ms must be between 100 and 5000');
+    const signal = options.signal || null;
+    const checkAbort = () => {
+      if (signal && signal.aborted) throw new DOMException('Tool execution aborted', 'AbortError');
+    };
+    const wait = (ms) => new Promise((resolve, reject) => {
+      checkAbort();
+      const timer = setTimeout(() => { cleanup(); resolve(); }, ms);
+      const onAbort = () => {
+        clearTimeout(timer);
+        cleanup();
+        reject(new DOMException('Tool execution aborted', 'AbortError'));
+      };
+      const cleanup = () => { if (signal) signal.removeEventListener('abort', onAbort); };
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const deadline = Date.now() + timeoutMs;
+    let job = null;
+    let terminal = false;
+    while (true) {
+      checkAbort();
+      job = await fetchAgentJob(jobId);
+      checkAbort();
+      terminal = ['printed', 'failed', 'canceled'].includes(job.status);
+      if (terminal) break;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await wait(Math.min(intervalMs, remaining));
+    }
+    return { job, terminal, timed_out: !terminal };
+  }
+
+  async function getAgentPrinterStatus(options = {}) {
+    const refresh = !!(options && options.refresh);
+    if (refresh) {
+      const ok = await refreshStatus(true);
+      if (!ok) throw new Error(state.serverError || 'Printer status refresh failed');
+    } else {
+      const printer = await api('GET', '/api/printer/status');
+      state.printer = printer;
+      state.serverError = '';
+      syncPrinterMedia();
+      renderPrinter();
+    }
+    state.lastPrinterSignature = JSON.stringify({ ...state.printer, last_checked_ms: 0 });
+    return { printer: cloneElement(state.printer), summary: agentSummary(), refreshed: refresh };
   }
 
   function resolveAgentCopies(copies) {
@@ -4317,22 +4792,34 @@
     setLabelProperties: (props) => setAgentLabelProperties(props),
     setMediaLock: (locked) => {
       if (typeof locked !== 'boolean') throw new Error('locked must be true or false');
-      if (state.mediaLocked !== locked) toggleMediaSizeLock();
-      if (state.mediaLocked !== locked) throw new Error('Media lock change was canceled by user');
+      if (state.mediaLocked !== locked) toggleMediaSizeLock({ skipConfirm: true });
+      if (state.mediaLocked !== locked) throw new Error('Media lock change was not applied');
       return { state: agentSummary() };
     },
     listTemplates: () => ({ templates: listAgentTemplates(), state: agentSummary() }),
     applyTemplate: (template_id) => {
-      if (!applyTemplate(template_id)) throw new Error('Template was not applied (canceled or unknown template)');
+      if (!applyTemplate(template_id, { skipConfirm: true })) throw new Error('Template was not applied (unknown template)');
       return { state: agentSummary() };
     },
     addElement: (element) => createAgentElement(element),
+    addElements: (elements) => createAgentElements(elements),
+    repeatElements: (options) => repeatAgentElements(options),
+    distributeElements: (options) => distributeAgentElements(options),
+    setImage: (options, requestOptions) => setAgentImage(options, requestOptions || {}),
     updateElement: (id, changes) => updateAgentElement(id, changes),
     removeElements: (ids) => removeAgentElements(ids),
     selectElements: (ids) => selectAgentElements(ids),
     arrangeElements: (options) => arrangeAgentElements(options),
-    undo: () => { undo(); return { state: agentSummary() }; },
-    redo: () => { redo(); return { state: agentSummary() }; },
+    undo: () => {
+      const performed = state.undo.length > 0;
+      undo();
+      return { performed, can_undo: state.undo.length > 0, can_redo: state.redo.length > 0, state: agentSummary() };
+    },
+    redo: () => {
+      const performed = state.redo.length > 0;
+      redo();
+      return { performed, can_undo: state.undo.length > 0, can_redo: state.redo.length > 0, state: agentSummary() };
+    },
     listSavedLabels: async () => {
       const labels = await api('GET', '/api/labels');
       state.labels = labels;
@@ -4346,31 +4833,32 @@
       const design = typeof raw === 'string' ? JSON.parse(raw) : raw;
       return { id: labelId, design: sanitizeDesign(design) };
     },
+    updateSavedLabel: (id, options) => updateAgentSavedLabel(id, options),
+    renameSavedLabel: (id, name) => updateAgentSavedLabel(id, { name }),
     saveLabel: async () => {
       const saved = await saveLabel();
       if (!saved) throw new Error(state.lastActionError || 'Save failed');
       return { label: saved, state: agentSummary() };
     },
     loadLabel: async (id) => {
-      const ok = await loadLabel(Number(id));
-      if (!ok) throw new Error(state.lastActionError || 'Load failed or was canceled');
+      const ok = await loadLabel(Number(id), { skipConfirm: true });
+      if (!ok) throw new Error(state.lastActionError || 'Load failed');
       return { state: agentSummary(), design: agentDesign(true) };
     },
     deleteLabel: async (id) => {
       const labelId = Number(id);
       if (!state.labels.some((label) => label.id === labelId)) await loadLabels();
-      const ok = await deleteLabel(labelId);
-      if (!ok) throw new Error(state.lastActionError || 'Delete failed or was canceled');
+      const ok = await deleteLabel(labelId, { skipConfirm: true });
+      if (!ok) throw new Error(state.lastActionError || 'Delete failed');
       return { deleted_id: labelId };
     },
     newLabel: () => {
-      const ok = newLabel();
-      if (!ok) throw new Error(state.lastActionError || 'New label canceled');
+      const ok = newLabel(true);
+      if (!ok) throw new Error(state.lastActionError || 'New label failed');
       return { state: agentSummary() };
     },
     printCurrent: async (copies) => {
       const resolved = resolveAgentCopies(copies);
-      if (!window.confirm(`Queue ${resolved} copy(ies) of the current label?`)) throw new Error('Print canceled by user');
       const job = await printCurrent(resolved);
       if (!job) throw new Error(state.lastActionError || 'Print failed');
       return { job };
@@ -4379,38 +4867,34 @@
       const labelId = Number(id);
       if (!Number.isInteger(labelId) || labelId <= 0) throw new Error('id must be a positive integer');
       const resolved = resolveAgentCopies(copies);
-      if (!window.confirm(`Queue ${resolved} copy(ies) of saved label #${labelId}?`)) throw new Error('Print canceled by user');
       const job = await quickPrintLabel(labelId, resolved);
       if (!job) throw new Error(state.lastActionError || 'Print failed');
       return { job };
     },
     printTest: async () => {
-      if (!window.confirm('Queue a calibration test label?')) throw new Error('Test print canceled by user');
       const job = await printTestLabel();
       if (!job) throw new Error(state.lastActionError || 'Test print failed');
       return { job };
     },
-    getPrinterStatus: async () => {
-      const printer = await api('GET', '/api/printer/status');
-      state.printer = printer;
-      state.serverError = '';
-      renderPrinter();
-      return { printer: cloneElement(printer), summary: agentSummary() };
-    },
+    getPrinterStatus: (options) => getAgentPrinterStatus(options || {}),
+    listMedia: () => listAgentMedia(),
     listJobs: async () => {
       const jobs = await api('GET', '/api/jobs');
       state.jobs = jobs;
       renderJobs();
       return { jobs: cloneElement(jobs) };
     },
+    getJob: async (id) => ({ job: await fetchAgentJob(id) }),
+    waitForJob: (id, options) => waitForAgentJob(id, options || {}),
     manageJob: (action, id) => manageAgentJob(action, id),
     clearFinishedJobs: async () => {
-      const res = await clearFinishedJobs();
-      if (!res) throw new Error(state.lastActionError || 'Clear canceled or failed');
+      const res = await clearFinishedJobs({ skipConfirm: true });
+      if (!res) throw new Error(state.lastActionError || 'Clear failed');
       return res;
     },
     setView: (options) => setAgentView(options),
     renderPreview: (maxWidthPx, options) => renderAgentPreview(maxWidthPx, options),
+    exportLabel: (options) => exportAgentLabel(options || {}),
   };
   window.DymoStudio = Studio;
 

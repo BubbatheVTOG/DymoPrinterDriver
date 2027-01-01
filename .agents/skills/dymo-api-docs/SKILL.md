@@ -72,11 +72,15 @@ If the new API capability should be usable from a browser agent:
    - complete `inputSchema` with typed properties/descriptions/enums; conditional
      requirements via `allOf`/`if`/`then`;
    - explicit effect: `none` (read-only, no state mutation), `modifies`, or
-     `consequential` (printing, deletion, replacement, purchases). Add user
-     confirmation (`window.confirm`) for consequential actions inside the service.
+     `consequential` (printing, deletion, replacement, purchases). Consequential
+     tools rely on host confirmation via WebMCP annotations; do **not** call
+     `window.confirm()` inside agent-facing `Studio` methods (it breaks headless
+     hosts). Keep dialogs only in UI handlers and pass a `skipConfirm` option
+     when UI helpers are reused by the agent service.
    - resolve/validate inputs before mutating state; propagate actionable errors.
 3. Add tests in `web/webmcp.test.mjs` (descriptor/annotation shape) and
-   `scripts/ui-smoke.mjs` if the tool touches UI state.
+   `scripts/ui-smoke.mjs` if the tool touches UI state; include a headless
+   invocation when changing consequential tools.
 4. Update `/docs` only if the HTTP API changed; WebMCP is browser-only and does
    not add HTTP routes.
 

@@ -14,6 +14,7 @@ const webDir = path.join(root, 'web');
 const chromium = process.env.CHROMIUM || 'chromium';
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 const now = Date.now();
+let storedLabelName = 'Smoke Label';
 
 function json(res, body, status = 200) {
   const data = JSON.stringify(body);
@@ -23,9 +24,34 @@ function json(res, body, status = 200) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  const method = req.method || 'GET';
+  const job = { id: 1, name: 'Smoke Label', status: 'printed', copies: 2, copies_done: 2, width_mm: 28, length_mm: 89, created_ms: now - 60000, updated_ms: now };
+  const label = { id: 1, name: storedLabelName, width_mm: 28, length_mm: 89, updated_ms: now };
   if (url.pathname === '/api/config') return json(res, { presets: [], dpi: 300 });
-  if (url.pathname === '/api/labels') return json(res, []);
-  if (url.pathname === '/api/jobs') return json(res, [{ id: 1, name: 'Smoke Label', status: 'printed', copies: 2, copies_done: 2, width_mm: 28, length_mm: 89, created_ms: now - 60000, updated_ms: now }]);
+  if (url.pathname === '/api/labels') {
+    if (method === 'GET') return json(res, []);
+    return json(res, label, method === 'POST' ? 201 : 200);
+  }
+  if (url.pathname === '/api/labels/1') {
+    if (method === 'DELETE') { res.writeHead(204); res.end(); return; }
+    if (method === 'GET') return json(res, { version: 1, name: storedLabelName, width_mm: 28, length_mm: 89, elements: [] });
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      try { const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); if (parsed && parsed.name) storedLabelName = parsed.name; } catch { /* keep default */ }
+      json(res, { ...label, name: storedLabelName });
+    });
+    return;
+  }
+  if (url.pathname === '/api/jobs') {
+    if (method === 'GET') return json(res, [job]);
+    if (method === 'DELETE') return json(res, { deleted: 0 });
+    return json(res, job, 202);
+  }
+  if (/^\/api\/jobs\/\d+$/.test(url.pathname)) {
+    if (method === 'DELETE') { res.writeHead(204); res.end(); return; }
+    return json(res, job);
+  }
   if (url.pathname === '/api/printer/status') {
     return json(res, {
       connected: true, responsive: true, print_status: 0, print_status_text: 'idle / ready',
@@ -160,6 +186,77 @@ try {
   assert(mcp.count >= 20 && mcp.hasSchema && mcp.annotation === 'consequential', `WebMCP tool surface invalid: ${JSON.stringify(mcp)}`);
   assert(mcp.changedFont === 40 && mcp.changedRotation === 15 && mcp.removed === 1 && mcp.preview, `WebMCP edit flow failed: ${JSON.stringify(mcp)}`);
   assert(mcp.openapi === '3.1.0' && mcp.paths >= 10 && mcp.docsOk, `OpenAPI/docs invalid: ${JSON.stringify(mcp)}`);
+  const headless = await evaluate(`(async () => {
+    const oldConfirm = window.confirm;
+    window.confirm = () => { throw new Error('unexpected window.confirm in WebMCP path'); };
+    try {
+      const t = window.__webmcpTools;
+      const design = { name: 'Headless Agent', width_mm: 28, length_mm: 89, elements: [] };
+      await t.get('set_design').execute({ design });
+      const batch = await t.get('add_elements').execute({ elements: [
+        { type: 'rect', x: 80, y: 30, w: 40, h: 20 },
+        { type: 'rect', x: 150, y: 30, w: 40, h: 20 },
+      ] });
+      const repeated = await t.get('repeat_elements').execute({ ids: [batch.ids[0]], nx: 2, ny: 2, dx: 44, dy: 24 });
+      const hiddenBatch = await t.get('add_elements').execute({ elements: [
+        { type: 'rect', x: 80, y: 180, w: 20, h: 20, visible: false, groupId: 'grp' },
+        { type: 'rect', x: 110, y: 180, w: 20, h: 20, groupId: 'grp' },
+      ] });
+      const groupedRepeat = await t.get('repeat_elements').execute({ ids: hiddenBatch.ids, nx: 2, ny: 1, dx: 40, dy: 0 });
+      const groupedDesign = await t.get('get_design').execute({ include_image_data: false });
+      const groupedCopies = groupedDesign.design.elements.filter((el) => groupedRepeat.ids.includes(el.id));
+      const distributed = await t.get('distribute_elements').execute({ ids: batch.ids, axis: 'horizontal' });
+      const image = await t.get('set_image').execute({
+        base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        x: 80, y: 80, w: 30, h: 30, fit: 'contain', name: 'Agent pixel',
+      });
+      const exported = await t.get('export_label').execute({ format: 'json' });
+      const exportedPng = await t.get('export_label').execute({ format: 'png', max_width_px: 256 });
+      const media = await t.get('list_media').execute({});
+      const job = await t.get('get_job').execute({ id: 1 });
+      const waited = await t.get('wait_for_job').execute({ id: 1, timeout_ms: 1000, interval_ms: 100 });
+      const printed = await t.get('print_label').execute({ target: 'test' });
+      const cleared = await t.get('clear_finished_jobs').execute({});
+      const status = await t.get('get_printer_status').execute({ refresh: true });
+      const renamed = await t.get('rename_saved_label').execute({ id: 1, name: 'Renamed Smoke' });
+      const updatedPreserve = await t.get('update_saved_label').execute({ id: 1, design: { elements: [] } });
+      const updated = await t.get('update_saved_label').execute({ id: 1, name: 'Updated Smoke' });
+      await t.get('load_label').execute({ id: 1 });
+      await t.get('rename_saved_label').execute({ id: 1, name: 'Live Name' });
+      const liveState = await t.get('get_editor_state').execute({});
+      await t.get('update_saved_label').execute({ id: 1, design: { elements: [{ type: 'rect', x: 80, y: 20, w: 30, h: 20 }] } });
+      const syncedState = await t.get('get_editor_state').execute({});
+      const ac = new AbortController();
+      ac.abort();
+      let abortName = '';
+      try { await t.get('wait_for_job').execute({ id: 1, timeout_ms: 1000 }, { signal: ac.signal }); } catch (err) { abortName = err && err.name; }
+      const reset = await t.get('new_label').execute({});
+      return {
+        batch: batch.ids.length, repeated: repeated.created, distributed: distributed.axis,
+        groupedCopies: groupedCopies.length,
+        groupedVisible: groupedCopies.filter((el) => el.visible === false).length,
+        groupedShared: groupedCopies.length === 2 && groupedCopies[0].groupId && groupedCopies[0].groupId === groupedCopies[1].groupId && groupedCopies[0].groupId !== 'grp',
+        imageFit: image.element.fit, exported: exported.format,
+        exportedPng: exportedPng.width_px === 256 && exportedPng.data_url.startsWith('data:image/png'),
+        mediaDeadzone: media.deadzone_mm,
+        jobStatus: job.job.status, waitedTerminal: waited.terminal, waitedTimedOut: waited.timed_out,
+        printed: !!printed.job, cleared: !!cleared, refreshed: status.refreshed,
+        renamed: renamed.label.name, preserved: updatedPreserve.label.name, updated: updated.label.name,
+        liveName: liveState.name, syncedName: syncedState.name, syncedCount: syncedState.element_count,
+        abortName, resetCount: reset.state.element_count,
+      };
+    } finally {
+      window.confirm = oldConfirm;
+    }
+  })()`);
+  assert(headless.batch === 2 && headless.repeated === 3 && headless.distributed === 'horizontal', `batch tools failed: ${JSON.stringify(headless)}`);
+  assert(headless.imageFit === 'contain' && headless.exported === 'json' && headless.exportedPng && headless.mediaDeadzone === 6, `media/export tools failed: ${JSON.stringify(headless)}`);
+  assert(headless.jobStatus === 'printed' && headless.waitedTerminal && !headless.waitedTimedOut, `job tools failed: ${JSON.stringify(headless)}`);
+  assert(headless.printed && headless.cleared && headless.refreshed, `queue/printer tools failed: ${JSON.stringify(headless)}`);
+  assert(headless.groupedCopies === 2 && headless.groupedVisible === 1 && headless.groupedShared, `repeat grouping visibility failed: ${JSON.stringify(headless)}`);
+  assert(headless.renamed === 'Renamed Smoke' && headless.preserved === 'Renamed Smoke' && headless.updated === 'Updated Smoke', `saved label rename/update failed: ${JSON.stringify(headless)}`);
+  assert(headless.liveName === 'Live Name' && headless.syncedName === 'Live Name' && headless.syncedCount === 1, `open label sync failed: ${JSON.stringify(headless)}`);
+  assert(headless.abortName === 'AbortError' && headless.resetCount === 0, `abort/reset failed: ${JSON.stringify(headless)}`);
   await evaluate(`window.DymoIO.downloadBlob = () => {}; document.querySelector('[data-template-id="address"]').click();`);
   await sleep(150);
   const gallery = await evaluate(`({ cards: document.querySelectorAll('.template-card').length, thumbs: [...document.querySelectorAll('.template-card img')].filter((i) => i.src.startsWith('data:image')).length, select: document.querySelector('#template-select').value, active: document.querySelector('.template-card.active')?.dataset.templateId })`);
